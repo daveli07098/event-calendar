@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { signOut } from "next-auth/react";
 import { toast } from "sonner";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -16,21 +17,23 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { GoogleCalendarImport } from "@/components/settings/GoogleCalendarImport";
-import { ICSImport } from "@/components/settings/ICSImport";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
-import { BannerSettings } from "@/components/settings/BannerSettings";
 import { CalendarFeedSettings } from "@/components/settings/CalendarFeedSettings";
-import { PushSettings } from "@/components/settings/PushSettings";
 import { ArrowLeft, Trash2, Share2, LogOut, Copy, FileDown, RefreshCw, Tag } from "lucide-react";
 import {
   Popover,
   PopoverTrigger,
   PopoverContent,
 } from "@/components/ui/popover";
-import { ShareCalendarDialog } from "@/components/calendar/ShareCalendarDialog";
 import { mutate } from "@/lib/mutate";
 import type { CalendarType } from "@/types";
+
+// Below-the-fold / on-demand panels are split out of the initial /settings bundle.
+const GoogleCalendarImport = dynamic(() => import("@/components/settings/GoogleCalendarImport").then((m) => m.GoogleCalendarImport));
+const ICSImport = dynamic(() => import("@/components/settings/ICSImport").then((m) => m.ICSImport));
+const BannerSettings = dynamic(() => import("@/components/settings/BannerSettings").then((m) => m.BannerSettings));
+const PushSettings = dynamic(() => import("@/components/settings/PushSettings").then((m) => m.PushSettings));
+const ShareCalendarDialog = dynamic(() => import("@/components/calendar/ShareCalendarDialog").then((m) => m.ShareCalendarDialog));
 
 const PRESET_COLORS = [
   "#4285f4", "#0f9d58", "#db4437", "#f4b400",
@@ -164,6 +167,9 @@ export function SettingsClient({ user }: SettingsClientProps) {
 
   const [openColorPicker, setOpenColorPicker] = useState<string | null>(null);
   const [shareCalendar, setShareCalendar] = useState<CalendarType | null>(null);
+  // ShareCalendarDialog is only mounted (and its chunk fetched) after the first open.
+  const [shareMounted, setShareMounted] = useState(false);
+  if (shareCalendar && !shareMounted) setShareMounted(true);
   const [syncingCalendarId, setSyncingCalendarId] = useState<string | null>(null);
   const [classifying, setClassifying] = useState(false);
   const [classifyResult, setClassifyResult] = useState<string | null>(null);
@@ -280,7 +286,7 @@ export function SettingsClient({ user }: SettingsClientProps) {
                     }
                   >
                     <PopoverTrigger
-                      className="size-6 rounded-full border-2 border-transparent hover:border-foreground/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
+                      className="relative size-8 rounded-full border-2 border-transparent after:absolute after:-inset-1 after:content-[''] hover:border-foreground/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
                       style={{ backgroundColor: cal.color }}
                       title="Change color"
                     />
@@ -294,7 +300,7 @@ export function SettingsClient({ user }: SettingsClientProps) {
                               setOpenColorPicker(null);
                             }}
                             style={{ backgroundColor: c }}
-                            className={`size-7 rounded-full border-2 transition-transform hover:scale-110 ${
+                            className={`size-10 sm:size-7 rounded-full border-2 transition-transform hover:scale-110 ${
                               cal.color === c ? "border-foreground scale-110" : "border-transparent"
                             }`}
                           />
@@ -398,7 +404,7 @@ export function SettingsClient({ user }: SettingsClientProps) {
                 {joinedCalendars.map((cal) => (
                   <div key={cal.id} className="flex items-center gap-3">
                     <div
-                      className="size-6 rounded-full shrink-0"
+                      className="size-8 rounded-full shrink-0"
                       style={{ backgroundColor: cal.color }}
                     />
                     <span className="flex-1 text-sm truncate">{cal.name}</span>
@@ -425,7 +431,7 @@ export function SettingsClient({ user }: SettingsClientProps) {
         )}
 
         {/* Share Dialog */}
-        <ShareCalendarDialog
+        {shareMounted && <ShareCalendarDialog
           calendar={shareCalendar}
           open={shareCalendar !== null}
           onOpenChange={(open) => { if (!open) setShareCalendar(null); }}
@@ -441,7 +447,7 @@ export function SettingsClient({ user }: SettingsClientProps) {
                 });
             }
           }}
-        />
+        />}
 
         {/* Reminders — work even when the app is closed */}
         <Card id="reminders" className="mb-6 scroll-mt-16">

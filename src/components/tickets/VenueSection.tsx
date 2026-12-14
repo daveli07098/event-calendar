@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { Plus, Trash2, Building2, Loader2, FolderSync, MapPin, ImagePlus, X, ChevronDown, ChevronUp, Armchair, Ticket, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,10 +18,16 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import type { VenueEventSummary, VenueEventsResponse } from "@/app/api/venues/events/route";
-import { VenueSeatMapPanel, SeatMapStatusChip, seatMapStatusOf } from "@/components/venue/VenueSeatMapPanel";
+import { SeatMapStatusChip, seatMapStatusOf } from "@/components/venue/VenueSeatMapPanel";
 import { useVenueSeatMaps, type VenueSeatMapListEntry } from "@/lib/venue-seatmap/use-venue-seatmaps";
 import { matchVenueConfig } from "@/lib/venue-seatmap/registry";
 import type { VenueSeatMapConfig } from "@/lib/venue-seatmap/types";
+
+// Seat-map panel is heavy and only shown for an expanded venue; client-only.
+const VenueSeatMapPanel = dynamic(
+  () => import("@/components/venue/VenueSeatMapPanel").then((m) => m.VenueSeatMapPanel),
+  { ssr: false, loading: () => <Loader2 className="size-4 animate-spin text-muted-foreground" /> },
+);
 
 interface Venue {
   id: string;
@@ -314,8 +321,8 @@ export function VenueSection() {
       {showForm && (
         <div className="rounded-lg border border-border bg-card p-4 space-y-3">
           <p className="text-sm font-medium">New Venue</p>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="sm:col-span-2">
               <label className="text-xs text-muted-foreground block mb-1">Venue Name *</label>
               <Input
                 placeholder="e.g. 西九文化區 戲曲中心 大劇院"
@@ -339,7 +346,7 @@ export function VenueSection() {
                 onChange={(e) => setForm((f) => ({ ...f, tags: e.target.value }))}
               />
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="text-xs text-muted-foreground block mb-1">Address (optional)</label>
               <Input
                 placeholder="e.g. 香港尖沙咀柯士甸道88號"

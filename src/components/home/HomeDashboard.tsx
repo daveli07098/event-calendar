@@ -273,7 +273,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
             type="button"
             aria-label="Dismiss error"
             onClick={() => setError(null)}
-            className="shrink-0 rounded p-1 hover:bg-accent"
+            className="shrink-0 rounded p-1 hover:bg-accent max-sm:-m-2 max-sm:p-3"
           >
             <X className="size-3.5" />
           </button>
@@ -286,7 +286,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
           {isEmpty && (
             <div className="mt-4 text-center">
               {/* /calendar has no "create" query param, so this opens the calendar where the + button lives. */}
-              <Link href="/calendar" className={buttonVariants({ size: "sm" })}>
+              <Link href="/calendar" className={buttonVariants({ size: "sm" }) + " max-sm:h-10"}>
                 <Plus /> Create your first event
               </Link>
             </div>
@@ -319,7 +319,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
                         type="button"
                         aria-label={`Unpin countdown for ${p.title}`}
                         onClick={() => setCountdown(p, false)}
-                        className="absolute right-1 top-1 rounded p-1 text-muted-foreground hover:bg-accent"
+                        className="absolute right-0 top-0 rounded p-2.5 text-muted-foreground hover:bg-accent sm:right-1 sm:top-1 sm:p-1"
                       >
                         <PinOff className="size-3.5" />
                       </button>
@@ -355,7 +355,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
                       aria-pressed={b.countdown}
                       onClick={() => setCountdown(b, !b.countdown)}
                       className={cn(
-                        "shrink-0 rounded p-1 hover:bg-accent",
+                        "shrink-0 rounded p-1 hover:bg-accent max-sm:-m-2 max-sm:p-3",
                         b.countdown ? "text-primary" : "text-muted-foreground",
                       )}
                     >
@@ -382,9 +382,9 @@ export function HomeDashboard(props: HomeDashboardProps) {
                 placeholder="A thought, a to-do, a ticket link…"
                 aria-label="Quick note"
                 maxLength={2000}
-                className="min-w-0 flex-1 rounded-md border bg-background px-3 py-1.5 text-sm"
+                className="min-w-0 flex-1 rounded-md border bg-background px-3 py-1.5 text-base sm:text-sm"
               />
-              <button type="submit" disabled={!draft.trim()} className={buttonVariants({ size: "sm" })}>
+              <button type="submit" disabled={!draft.trim()} className={buttonVariants({ size: "sm" }) + " max-sm:h-10"}>
                 Save
               </button>
             </form>
@@ -404,10 +404,10 @@ export function HomeDashboard(props: HomeDashboardProps) {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ done: true }),
                       }, "done")}
-                      className="group/check mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-muted-foreground/60 hover:bg-accent disabled:opacity-50"
+                      className="group/check mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border border-muted-foreground/60 hover:bg-accent sm:size-4 disabled:opacity-50"
                     >
                       {/* Unchecked until hovered/focused, so it never looks already ticked. */}
-                      <Check className="size-3 text-primary opacity-0 transition-opacity group-hover/check:opacity-60 group-focus-visible/check:opacity-60" />
+                      <Check className="size-3 text-primary opacity-30 transition-opacity sm:opacity-0 group-hover/check:opacity-60 group-focus-visible/check:opacity-60" />
                     </button>
                     <div className="min-w-0 flex-1">
                       <div className="break-words">{n.text}</div>
@@ -425,7 +425,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
                       aria-label={`Delete note: ${n.text}`}
                       disabled={pending}
                       onClick={() => mutateNote(n, { method: "DELETE" }, "delete")}
-                      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent disabled:opacity-50"
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent disabled:opacity-50 max-sm:-m-2 max-sm:p-3"
                     >
                       <Trash2 className="size-3.5" />
                     </button>
@@ -437,13 +437,13 @@ export function HomeDashboard(props: HomeDashboardProps) {
           </section>
 
           <nav aria-label="Quick links" className="flex flex-wrap gap-2">
-            <Link href="/calendar" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Link href="/calendar" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
               <CalendarDays /> Calendar
             </Link>
-            <Link href="/tickets" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Link href="/tickets" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
               <Ticket /> Event Section
             </Link>
-            <Link href="/settings" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Link href="/settings" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
               <Bell /> Reminders setup
             </Link>
           </nav>

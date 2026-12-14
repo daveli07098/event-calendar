@@ -1,14 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft, Ticket, Sparkles, ExternalLink, CalendarPlus,
   CheckCircle2, Loader2, AlertCircle, RefreshCw, ArrowRight, MapPin, Tag, BadgePercent, Trophy, XCircle, Armchair,
 } from "lucide-react";
-import { VenueSection } from "@/components/tickets/VenueSection";
-import { DiscountSection } from "@/components/tickets/DiscountSection";
-import { WorldCupSection } from "@/components/tickets/WorldCupSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +17,16 @@ import { toast } from "sonner";
 import { EVENT_CATEGORIES, CATEGORY_LABELS, type EventCategory } from "@/types";
 import { useAbortableRequest } from "@/lib/use-abortable-request";
 import { matchVenueConfig } from "@/lib/venue-seatmap";
+
+// Only the active mode's code is fetched; the others stay out of the /tickets bundle.
+const SectionLoading = () => (
+  <div className="flex items-center justify-center gap-2 px-6 py-16 text-sm text-muted-foreground" role="status">
+    <Loader2 className="size-4 animate-spin" /> Loading…
+  </div>
+);
+const VenueSection = dynamic(() => import("@/components/tickets/VenueSection").then((m) => m.VenueSection), { loading: SectionLoading });
+const DiscountSection = dynamic(() => import("@/components/tickets/DiscountSection").then((m) => m.DiscountSection), { loading: SectionLoading });
+const WorldCupSection = dynamic(() => import("@/components/tickets/WorldCupSection").then((m) => m.WorldCupSection), { loading: SectionLoading });
 
 interface AiQuota { used: number; limit: number; remaining: number; resetAt?: string }
 
@@ -759,13 +767,13 @@ export function TicketSection() {
           <Ticket className="size-5 text-primary" />
           <h1 className="text-lg font-semibold">Event Section</h1>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto sm:justify-start">
           {/* Extraction method selector */}
           <div className="flex items-center rounded-md border border-border overflow-hidden text-xs">
             <button
               onClick={() => setExtractMethod("auto")}
               aria-pressed={extractMethod === "auto"}
-              className={`px-2.5 py-1.5 transition-colors ${
+              className={`px-2.5 py-2.5 sm:py-1.5 transition-colors ${
                 extractMethod === "auto"
                   ? "bg-primary text-primary-foreground font-medium"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -777,7 +785,7 @@ export function TicketSection() {
             <button
               onClick={() => setExtractMethod("og-meta")}
               aria-pressed={extractMethod === "og-meta"}
-              className={`px-2.5 py-1.5 transition-colors ${
+              className={`px-2.5 py-2.5 sm:py-1.5 transition-colors ${
                 extractMethod === "og-meta"
                   ? "bg-primary text-primary-foreground font-medium"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -788,7 +796,7 @@ export function TicketSection() {
             </button>
           </div>
           {quota && (
-            <div className="flex flex-col items-end gap-0.5">
+            <div className="hidden sm:flex flex-col items-end gap-0.5">
               <Badge
                 variant={quota.remaining <= 10 ? "destructive" : "outline"}
                 className="text-xs tabular-nums"
@@ -807,7 +815,7 @@ export function TicketSection() {
             </div>
           )}
           {ticket?.aiUsed && (
-            <Badge variant="secondary" className="text-xs font-mono">
+            <Badge variant="secondary" className="hidden sm:inline-flex text-xs font-mono">
               {ticket.aiUsed}
               {ticket.aiTokensUsed ? ` · ${ticket.aiTokensUsed.toLocaleString()}t` : ""}
             </Badge>
