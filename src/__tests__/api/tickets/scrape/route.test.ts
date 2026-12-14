@@ -394,7 +394,7 @@ describe("POST /api/tickets/scrape — OpenCode first, Gemini fallback", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
 
-    expect(json.aiUsed).toBe("opencode:glm-5.3-flash");
+    expect(json.aiUsed).toBe("opencode:deepseek-v4.1-flash");
     expect(json.title).toBe("Test Live in Hong Kong");
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls[0]).toContain(OPENCODE);
@@ -417,9 +417,9 @@ describe("POST /api/tickets/scrape — OpenCode first, Gemini fallback", () => {
     const json = await res.json();
 
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
-    // All three default OpenCode models tried first, then Gemini.
-    expect(urls.slice(0, 3).every((u) => u.includes(OPENCODE))).toBe(true);
-    expect(urls[3]).toContain("generativelanguage.googleapis.com");
+    // All four default OpenCode models tried first, then Gemini.
+    expect(urls.slice(0, 4).every((u) => u.includes(OPENCODE))).toBe(true);
+    expect(urls[4]).toContain("generativelanguage.googleapis.com");
     expect(json.aiUsed).not.toMatch(/^opencode:/);
     expect(geminiPool.cascade()).toContain(json.aiUsed);
   });

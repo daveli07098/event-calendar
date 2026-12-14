@@ -40,7 +40,7 @@ cascade budget shared with OpenCode.
 | Variable | Required | Meaning |
 |---|---|---|
 | `OPENCODE_API_KEY` | no | Enables OpenCode as the primary provider. Unset/empty = skipped. |
-| `OPENCODE_MODELS` | no | Comma list, cascade order. Default `glm-5.3-flash,minimax-m3.1-flash,mimo-v2.6-flash`. |
+| `OPENCODE_MODELS` | no | Comma list, cascade order. Default `deepseek-v4.1-flash,mimo-v2.6-flash,glm-5.3-flash,claude-haiku-5-5` (largest Go allowance first). |
 | `OPENCODE_BASE_URL` | no | Default `https://opencode.ai/inference/go` (Go plan). `https://opencode.ai/inference` = Zen pay-as-you-go. The client appends `/openai/v1/chat/completions`. |
 | `GEMINI_API_KEY` | recommended | Fallback for every text feature, and the **only** provider for World Cup score grounding and image/PDF seat-map drafts. |
 | `GROQ_API_KEY`, `GITHUB_TOKEN` | no | Later fallbacks for scrape extraction / discount scan; Copilot also handles image drafts. |
@@ -69,7 +69,9 @@ features on (`hasAiProvider()`); score refresh still refuses to run without `GEM
 Set `OPENCODE_MODELS` (no deploy needed beyond the env change). Chat-endpoint models seen
 2026-10-27: `glm-5.3-flash`, `minimax-m3.1-flash`, `mimo-v2.6-flash`, `deepseek-v4.1-flash`
 (needs a console privacy setting), `glm-5.3`, `kimi-k3`. **Never** use `muse-spark-*` (its traffic
-is used for training). Each model has its own monthly dollar cap; when one is exhausted the API
+is used for training). 2026-12-15 bench (JSON extraction, JP/HK event text): deepseek-v4.1-flash,
+mimo-v2.6-flash, glm-5.3-flash, qwen3.8-flash and claude-haiku-5-5 all correct in 2–5 s; `hy4-flash`
+returned empty content; `longcat-2.5` needs the console's "Allow models hosted in China". Each model has its own monthly dollar cap; when one is exhausted the API
 errors and the cascade moves on, so list cheap flash models first.
 
 ## Terms caveat

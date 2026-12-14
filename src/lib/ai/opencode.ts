@@ -16,7 +16,9 @@
 import pkg from "../../../package.json";
 
 const DEFAULT_BASE_URL = "https://opencode.ai/inference/go";
-const DEFAULT_MODELS = ["glm-5.3-flash", "minimax-m3.1-flash", "mimo-v2.6-flash"];
+// Ordered by Go-plan allowance (requests / 5 h, console 2026-12-15): deepseek-v4.1-flash ~43k,
+// mimo-v2.6-flash ~30k, glm-5.3-flash ~6k, claude-haiku-5-5 ~3.9k (best-quality last resort).
+const DEFAULT_MODELS = ["deepseek-v4.1-flash", "mimo-v2.6-flash", "glm-5.3-flash", "claude-haiku-5-5"];
 // OpenCode's terms ask for a non-generic User-Agent identifying the client.
 const USER_AGENT = `event-calendar/${pkg.version}`;
 // Stop cascading when less than this is left before the caller's deadline —

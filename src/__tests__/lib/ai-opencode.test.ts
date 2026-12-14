@@ -51,7 +51,7 @@ describe("opencode provider", () => {
   });
 
   it("reads the model cascade from OPENCODE_MODELS, with defaults", () => {
-    expect(openCodeModels()).toEqual(["glm-5.3-flash", "minimax-m3.1-flash", "mimo-v2.6-flash"]);
+    expect(openCodeModels()).toEqual(["deepseek-v4.1-flash", "mimo-v2.6-flash", "glm-5.3-flash", "claude-haiku-5-5"]);
     vi.stubEnv("OPENCODE_MODELS", " kimi-k3 , glm-5.3 ,");
     expect(openCodeModels()).toEqual(["kimi-k3", "glm-5.3"]);
   });
@@ -59,7 +59,7 @@ describe("opencode provider", () => {
   it("sends Bearer auth, a stable session id and a non-generic User-Agent to the Go endpoint", async () => {
     fetchMock.mockResolvedValue(ok("hello"));
     const r = await openCodeChat({ prompt: "hi", feature: "scrape" });
-    expect(r).toEqual({ text: "hello", model: "glm-5.3-flash", tokens: 42, provider: "opencode:glm-5.3-flash" });
+    expect(r).toEqual({ text: "hello", model: "deepseek-v4.1-flash", tokens: 42, provider: "opencode:deepseek-v4.1-flash" });
 
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
@@ -68,7 +68,7 @@ describe("opencode provider", () => {
       "x-opencode-session": "event-calendar:scrape",
       "User-Agent": `event-calendar/${pkg.version}`,
     });
-    expect(bodyOf(init)).toMatchObject({ model: "glm-5.3-flash", messages: [{ role: "user", content: "hi" }] });
+    expect(bodyOf(init)).toMatchObject({ model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "hi" }] });
   });
 
   it("honours OPENCODE_BASE_URL (e.g. Zen)", async () => {
@@ -84,12 +84,12 @@ describe("opencode provider", () => {
       .mockResolvedValueOnce(new Response("upstream down", { status: 502 }))
       .mockResolvedValueOnce(ok("third time lucky"));
     const r = await openCodeChat({ prompt: "hi", feature: "t" });
-    expect(r?.model).toBe("mimo-v2.6-flash");
+    expect(r?.model).toBe("glm-5.3-flash");
     expect(r?.text).toBe("third time lucky");
     expect(fetchMock.mock.calls.map(([, init]) => bodyOf(init).model)).toEqual([
-      "glm-5.3-flash",
-      "minimax-m3.1-flash",
+      "deepseek-v4.1-flash",
       "mimo-v2.6-flash",
+      "glm-5.3-flash",
     ]);
   });
 
@@ -98,13 +98,13 @@ describe("opencode provider", () => {
       .mockRejectedValueOnce(new Error("The operation was aborted due to timeout"))
       .mockResolvedValueOnce(ok("ok"));
     const r = await openCodeChat({ prompt: "hi", feature: "t" });
-    expect(r?.model).toBe("minimax-m3.1-flash");
+    expect(r?.model).toBe("mimo-v2.6-flash");
   });
 
   it("returns null when every model fails", async () => {
     fetchMock.mockImplementation(async () => new Response("busy", { status: 503 }));
     expect(await openCodeChat({ prompt: "hi", feature: "t" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("stops at once on a 401 (bad credential) and never logs the key", async () => {
@@ -125,7 +125,7 @@ describe("opencode provider", () => {
       .mockResolvedValueOnce(ok('{"a":1}'));
     const r = await openCodeChat({ prompt: "json please", feature: "t", json: true });
     expect(r?.text).toBe('{"a":1}');
-    expect(r?.model).toBe("glm-5.3-flash");
+    expect(r?.model).toBe("deepseek-v4.1-flash");
     expect(bodyOf(fetchMock.mock.calls[0]![1]).response_format).toEqual({ type: "json_object" });
     expect(bodyOf(fetchMock.mock.calls[1]![1]).response_format).toBeUndefined();
 
@@ -140,7 +140,7 @@ describe("opencode provider", () => {
       .mockResolvedValueOnce(new Response('{"error":{"message":"context too long"}}', { status: 400 }))
       .mockResolvedValueOnce(ok('{"a":1}'));
     const r = await openCodeChat({ prompt: "x", feature: "t", json: true });
-    expect(r?.model).toBe("minimax-m3.1-flash");
+    expect(r?.model).toBe("mimo-v2.6-flash");
     expect(bodyOf(fetchMock.mock.calls[1]![1]).response_format).toEqual({ type: "json_object" });
   });
 
@@ -156,7 +156,7 @@ describe("opencode provider", () => {
       .mockResolvedValueOnce(ok("<think>only thoughts</think>"))
       .mockResolvedValueOnce(ok('{"ok":true}'));
     const r = await openCodeChat({ prompt: "x", feature: "t", json: true });
-    expect(r?.model).toBe("minimax-m3.1-flash");
+    expect(r?.model).toBe("mimo-v2.6-flash");
   });
 
   it("stops cascading once the caller's deadline is spent", async () => {
