@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
-import { useWorldCupMatches, type WorldCupFixture } from "@/lib/use-worldcup-matches";
+import { isInTournamentWindow, useWorldCupMatches, type WorldCupFixture } from "@/lib/use-worldcup-matches";
 import { getTeamFlag } from "@/lib/team-flags";
 import { isMatchLive, liveWindowMs } from "@/lib/worldcup";
 
@@ -49,16 +49,28 @@ function Chip({ children }: { children: React.ReactNode }) {
  */
 export function WorldCupBannerExtras() {
   const { theme } = useTheme();
-  const { matches, loaded } = useWorldCupMatches(true);
+  const inWindow = isInTournamentWindow();
+  const { matches, loaded } = useWorldCupMatches(inWindow);
   const favourite = theme.favouriteTeam ?? null;
 
-  // Tick once a second so the countdown stays live without re-fetching.
+  // Tick once a second ONLY while a match is live or kicks off within the hour
+  // (the countdown shows seconds then); once a minute otherwise; never outside
+  // the tournament window or before fixtures load.
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const needsSeconds = useMemo(() => {
+    return matches.some((m) => {
+      const k = new Date(m.kickoff).getTime();
+      return isMatchLive(k, nowMs, m.isKnockout) || (k > nowMs && k - nowMs <= 3_600_000);
+    });
+  }, [matches, nowMs]);
+  const tickMs = needsSeconds ? 1000 : 60_000;
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    if (!inWindow || !loaded || matches.length === 0) return;
+    const id = setInterval(() => setNowMs(Date.now()), tickMs);
     return () => clearInterval(id);
-  }, []);
+  }, [inWindow, loaded, matches.length, tickMs]);
 
+  if (!inWindow) return null;
   if (!loaded || matches.length === 0) return null;
 
   const now = new Date(nowMs);

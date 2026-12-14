@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CalendarSidebar } from "@/components/calendar/CalendarSidebar";
@@ -127,5 +127,29 @@ describe("CalendarSidebar", () => {
     render(<CalendarSidebar {...defaultProps} mobileOpen onMobileClose={onMobileClose} />);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onMobileClose).toHaveBeenCalled();
+  });
+
+  describe("on a phone viewport", () => {
+    beforeEach(() => {
+      window.matchMedia = vi.fn().mockImplementation(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })) as unknown as typeof window.matchMedia;
+    });
+    afterEach(() => {
+      // @ts-expect-error restore jsdom default (no matchMedia)
+      delete window.matchMedia;
+    });
+
+    it("mounts nothing while the drawer is closed", () => {
+      render(<CalendarSidebar {...defaultProps} />);
+      expect(screen.queryByText("My Calendar")).not.toBeInTheDocument();
+    });
+
+    it("mounts exactly one copy when the drawer is open", () => {
+      render(<CalendarSidebar {...defaultProps} mobileOpen onMobileClose={vi.fn()} />);
+      expect(screen.getAllByText("My Calendar")).toHaveLength(1);
+    });
   });
 });

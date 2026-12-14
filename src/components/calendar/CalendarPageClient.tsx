@@ -1,18 +1,43 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
+import { useTheme } from "@/context/ThemeContext";
 import { mutate } from "@/lib/mutate";
 import { REMINDERS_CALENDAR_NAME, remindersCalendarVisible } from "@/lib/calendar-names";
 import { CalendarView } from "@/components/calendar/CalendarView";
 import { CalendarSidebar } from "@/components/calendar/CalendarSidebar";
-import { AddCalendarDialog } from "@/components/calendar/AddCalendarDialog";
-import { SearchDialog } from "@/components/calendar/SearchDialog";
 import { SiteBanner } from "@/components/banner/SiteBanner";
-import { FootballMascot } from "@/components/theme/FootballMascot";
-import { TeamPicker } from "@/components/theme/TeamPicker";
-import { FlagBunting, WorldCupTabFlair } from "@/components/theme/WorldCupFlair";
 import type { AgendaEvent } from "@/lib/agenda";
 import type { CalendarType, EventType, EventCategory, BookmarkedEvent } from "@/types";
+
+// Everything below is off the critical path: dialogs only matter after a tap,
+// the World Cup decorations only under that theme. ssr:false is fine here (this
+// is a client file) and keeps them out of the first-paint bundle.
+const AddCalendarDialog = dynamic(
+  () => import("@/components/calendar/AddCalendarDialog").then((m) => m.AddCalendarDialog),
+  { ssr: false },
+);
+const SearchDialog = dynamic(
+  () => import("@/components/calendar/SearchDialog").then((m) => m.SearchDialog),
+  { ssr: false },
+);
+const FootballMascot = dynamic(
+  () => import("@/components/theme/FootballMascot").then((m) => m.FootballMascot),
+  { ssr: false },
+);
+const TeamPicker = dynamic(
+  () => import("@/components/theme/TeamPicker").then((m) => m.TeamPicker),
+  { ssr: false },
+);
+const FlagBunting = dynamic(
+  () => import("@/components/theme/WorldCupFlair").then((m) => m.FlagBunting),
+  { ssr: false },
+);
+const WorldCupTabFlair = dynamic(
+  () => import("@/components/theme/WorldCupFlair").then((m) => m.WorldCupTabFlair),
+  { ssr: false },
+);
 
 interface CalendarPageClientProps {
   initialCalendars: CalendarType[];
@@ -29,8 +54,15 @@ export function CalendarPageClient({
   initialNow,
 }: CalendarPageClientProps) {
   const [calendars, setCalendars] = useState<CalendarType[]>(initialCalendars);
+  const { theme } = useTheme();
+  const worldCupTheme = theme.eventTheme === "worldcup";
   const [addCalendarOpen, setAddCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Dialogs mount on first open and then stay mounted so close animations run.
+  const [addCalendarEverOpened, setAddCalendarEverOpened] = useState(false);
+  const [searchEverOpened, setSearchEverOpened] = useState(false);
+  if (addCalendarOpen && !addCalendarEverOpened) setAddCalendarEverOpened(true);
+  if (searchOpen && !searchEverOpened) setSearchEverOpened(true);
   const [openEventId, setOpenEventId] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   // Filters start unset (show everything) and are remembered across visits: a
@@ -87,11 +119,21 @@ export function CalendarPageClient({
   }, [filtersLoaded, categoryFilter, locationFilter]);
 
   // Fetch location counts on mount (for sidebar chips)
+  // Deferred to idle so it doesn't contend with first paint.
   useEffect(() => {
-    fetch("/api/events/tag-location")
-      .then((r) => r.json())
-      .then((d) => { if (d.counts) setLocationCounts(d.counts); })
-      .catch(() => null);
+    let cancelled = false;
+    const load = () => {
+      fetch("/api/events/tag-location")
+        .then((r) => r.json())
+        .then((d) => { if (!cancelled && d.counts) setLocationCounts(d.counts); })
+        .catch(() => null);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(load, { timeout: 3000 });
+      return () => { cancelled = true; window.cancelIdleCallback(id); };
+    }
+    const t = setTimeout(load, 200);
+    return () => { cancelled = true; clearTimeout(t); };
   }, []);
 
   // Bookmarked events (across all calendars) for the sidebar section
@@ -143,7 +185,17 @@ export function CalendarPageClient({
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  const handleCalendarToggle = async (id: string, visible: boolean) => {
+  // calendars / filters are read through refs so the callbacks stay stable and
+  // the memoized sidebar doesn't re-render on every unrelated state change.
+  const calendarsRef = useRef(calendars);
+  const filtersRef = useRef({ category: categoryFilter, location: locationFilter });
+  useEffect(() => {
+    calendarsRef.current = calendars;
+    filtersRef.current = { category: categoryFilter, location: locationFilter };
+  });
+
+  const handleCalendarToggle = useCallback(async (id: string, visible: boolean) => {
+    const calendars = calendarsRef.current;
     // Snapshot so a failed PUT can restore exactly what was on screen before
     // the optimistic flip, instead of silently reverting on the next reload.
     const previousCalendars = calendars;
@@ -154,7 +206,7 @@ export function CalendarPageClient({
     const clearsFilters =
       !visible &&
       calendars.some((c) => c.id === id && c.name === REMINDERS_CALENDAR_NAME && !c.memberRole);
-    const previousFilters = { category: categoryFilter, location: locationFilter };
+    const previousFilters = filtersRef.current;
     await mutate(`/api/calendars/${id}`, {
       method: "PUT",
       body: { isVisible: visible },
@@ -176,9 +228,9 @@ export function CalendarPageClient({
       },
       fallbackError: "Failed to update calendar visibility.",
     });
-  };
+  }, []);
 
-  const handleAddCalendar = async (name: string, color: string) => {
+  const handleAddCalendar = useCallback(async (name: string, color: string) => {
     const result = await mutate<CalendarType>("/api/calendars", {
       method: "POST",
       body: { name, color },
@@ -191,27 +243,41 @@ export function CalendarPageClient({
       throw new Error(result.error ?? "Failed to add calendar.");
     }
     setCalendars((prev) => [...prev, result.data as CalendarType]);
-  };
+  }, []);
+
+  const openAddCalendar = useCallback(() => setAddCalendarOpen(true), []);
+  const closeMobileSidebar = useCallback(() => setMobileSidebarOpen(false), []);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openMobileSidebar = useCallback(() => setMobileSidebarOpen(true), []);
+  const handleMiniDateClick = useCallback((date: Date) => gotoDateRef.current?.(date), []);
+  const handleOpenEventHandled = useCallback(() => setOpenEventId(null), []);
+  const handleGotoDateReady = useCallback((fn: (date: Date) => void) => { gotoDateRef.current = fn; }, []);
+  const handleBookmarkSelect = useCallback((id: string) => setOpenEventId(id), []);
+  const handleSearchSelect = useCallback((id: string) => {
+    setOpenEventId(id);
+    setSearchOpen(false);
+  }, []);
+
 
   return (
     <div className="flex flex-col h-[calc(100dvh-var(--app-nav-h,0px))] overflow-hidden">
       {/* Site-wide announcement banner (e.g. World Cup) — full width, above all */}
       <SiteBanner />
       {/* Decorative pennant bunting under the banner (World Cup theme only) */}
-      <FlagBunting />
+      {worldCupTheme && <FlagBunting />}
       <div className="flex flex-1 overflow-hidden">
         <CalendarSidebar
           calendars={calendars}
           onCalendarToggle={handleCalendarToggle}
-          onAddCalendar={() => setAddCalendarOpen(true)}
+          onAddCalendar={openAddCalendar}
           mobileOpen={mobileSidebarOpen}
-          onMobileClose={() => setMobileSidebarOpen(false)}
+          onMobileClose={closeMobileSidebar}
           categoryFilter={categoryFilter}
           onCategoryFilter={setCategoryFilter}
           locationFilter={locationFilter}
           onLocationFilter={setLocationFilter}
           locationCounts={locationCounts}
-          onMiniDateClick={(date) => gotoDateRef.current?.(date)}
+          onMiniDateClick={handleMiniDateClick}
           visibleDate={visibleDate}
         />
         <CalendarView
@@ -220,39 +286,45 @@ export function CalendarPageClient({
           initialAgendaEvents={initialAgendaEvents}
           initialNow={initialNow}
           openEventId={openEventId}
-          onOpenEventHandled={() => setOpenEventId(null)}
+          onOpenEventHandled={handleOpenEventHandled}
           onEventOpen={handleEventOpen}
           onEventClose={handleEventClose}
-          onSearchOpen={() => setSearchOpen(true)}
-          onMobileMenuOpen={() => setMobileSidebarOpen(true)}
+          onSearchOpen={openSearch}
+          onMobileMenuOpen={openMobileSidebar}
           categoryFilter={categoryFilter}
           locationFilter={locationFilter}
-          onGotoDateReady={(fn) => { gotoDateRef.current = fn; }}
+          onGotoDateReady={handleGotoDateReady}
           onVisibleDateChange={setVisibleDate}
           bookmarks={bookmarks}
-          onBookmarkSelect={(id) => setOpenEventId(id)}
+          onBookmarkSelect={handleBookmarkSelect}
           onBookmarkToggle={handleBookmarkToggle}
         />
       </div>
-      <AddCalendarDialog
-        open={addCalendarOpen}
-        onOpenChange={setAddCalendarOpen}
-        onAdd={handleAddCalendar}
-      />
-      <SearchDialog
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onSelectEvent={(id) => {
-          setOpenEventId(id);
-          setSearchOpen(false);
-        }}
-      />
-      {/* Decorative mascot — only shows under the ⚽ Football event theme */}
-      <FootballMascot />
-      {/* First-run prompt: which team do you support? (mascot wears its kit) */}
-      <TeamPicker />
-      {/* Turns the browser tab into ⚽ + live match while the World Cup theme is on */}
-      <WorldCupTabFlair />
+      {addCalendarEverOpened && (
+        <AddCalendarDialog
+          open={addCalendarOpen}
+          onOpenChange={setAddCalendarOpen}
+          onAdd={handleAddCalendar}
+        />
+      )}
+      {searchEverOpened && (
+        <SearchDialog
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onSelectEvent={handleSearchSelect}
+        />
+      )}
+      {/* World Cup extras — mounted only under that theme */}
+      {worldCupTheme && (
+        <>
+          {/* Decorative mascot */}
+          <FootballMascot />
+          {/* First-run prompt: which team do you support? (mascot wears its kit) */}
+          <TeamPicker />
+          {/* Turns the browser tab into ⚽ + live match */}
+          <WorldCupTabFlair />
+        </>
+      )}
     </div>
   );
 }

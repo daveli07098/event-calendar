@@ -5,8 +5,15 @@ import Link from "next/link";
 import { X } from "lucide-react";
 import { BANNER_PRESETS, DEFAULT_BANNER_PRESET } from "@/lib/banner";
 import { useBannerConfig } from "@/lib/use-banner-config";
-import { WorldCupBannerExtras } from "@/components/banner/WorldCupBannerExtras";
+import dynamic from "next/dynamic";
+import { isInTournamentWindow } from "@/lib/use-worldcup-matches";
 import { cn } from "@/lib/utils";
+
+// Match-day strip: loaded on demand, client-only (it depends on the clock).
+const WorldCupBannerExtras = dynamic(
+  () => import("@/components/banner/WorldCupBannerExtras").then((m) => m.WorldCupBannerExtras),
+  { ssr: false },
+);
 
 /**
  * Dismissible announcement banner shown at the top of the calendar. Renders a
@@ -54,7 +61,7 @@ export function SiteBanner() {
           {config.subtitle && (
             <p className="truncate text-xs text-white/85 md:text-sm">{config.subtitle}</p>
           )}
-          {isWorldCup && <WorldCupBannerExtras />}
+          {isWorldCup && isInTournamentWindow() && <WorldCupBannerExtras />}
         </div>
 
         {config.ctaLabel && config.ctaHref && (

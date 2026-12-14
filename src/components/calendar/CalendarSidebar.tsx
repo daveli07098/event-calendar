@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect, type ReactNode } from "react";
+import { memo, useState, useEffect, useMemo, type ReactNode } from "react";
 import { Plus, ChevronLeft, ChevronRight, ChevronDown, Users, Megaphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { CalendarType, EventCategory } from "@/types";
 import { EVENT_CATEGORIES, CATEGORY_LABELS } from "@/types";
 import { TICKET_CALENDAR_NAMES } from "@/lib/calendar-names";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 interface CalendarSidebarProps {
   calendars: CalendarType[];
@@ -78,7 +79,7 @@ function SidebarSection({
 const COLLAPSED_TAG_LIMIT = 8;
 
 const tagChipClass = (active: boolean) =>
-  `text-xs md:text-[11px] px-2 py-1 md:px-1.5 md:py-0.5 rounded-full border transition-colors ${
+  `text-xs md:text-[11px] px-2 py-1 min-h-8 md:min-h-0 md:px-1.5 md:py-0.5 rounded-full border transition-colors ${
     active ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-accent"
   }`;
 
@@ -127,7 +128,7 @@ function TagFilter<T extends string>({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="text-xs md:text-[11px] px-2 py-1 md:px-1.5 md:py-0.5 rounded-full border border-dashed border-border text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          className="text-xs md:text-[11px] px-2 py-1 min-h-8 md:min-h-0 md:px-1.5 md:py-0.5 rounded-full border border-dashed border-border text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
         >
           {expanded ? "Show less" : `+${hiddenCount} more`}
         </button>
@@ -136,7 +137,10 @@ function TagFilter<T extends string>({
   );
 }
 
-export function CalendarSidebar({
+/** One cached formatter — toLocaleDateString per day builds a new one each call. */
+const DAY_LABEL_FORMAT = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });
+
+export const CalendarSidebar = memo(function CalendarSidebar({
   calendars,
   onCalendarToggle,
   onAddCalendar,
@@ -150,6 +154,9 @@ export function CalendarSidebar({
   onMiniDateClick,
   visibleDate,
 }: CalendarSidebarProps) {
+  // Mount ONE copy: the desktop rail at md+, the drawer (only when open) below.
+  // SSR/hydration assumes desktop; phones switch right after hydration.
+  const isDesktop = useMediaQuery("(min-width: 768px)", true);
   const [collapsed, setCollapsed] = useState(false);
 
   // Per-section expand/collapse — persisted so the layout survives reloads.
@@ -190,8 +197,6 @@ export function CalendarSidebar({
   }
   const year = miniDate.getFullYear();
   const month = miniDate.getMonth();
-  const firstDay = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
   // Use client-side date only — avoids SSR/Vercel UTC mismatch where the server's
   // timezone differs from the user's local timezone, causing the wrong day to be highlighted.
   const [today, setToday] = useState<Date | null>(null);
@@ -203,6 +208,22 @@ export function CalendarSidebar({
     month: "long",
     year: "numeric",
   });
+
+  const todayKey = today ? `${today.getFullYear()}-${today.getMonth()}-${today.getDate()}` : null;
+  const miniGrid = useMemo(() => {
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const isCurrentMonth = todayKey !== null && todayKey.startsWith(`${year}-${month}-`);
+    const todayDay = isCurrentMonth ? Number(todayKey!.split("-")[2]) : -1;
+    return {
+      firstDay,
+      days: Array.from({ length: daysInMonth }, (_, i) => {
+        const day = i + 1;
+        const date = new Date(year, month, day);
+        return { day, date, label: DAY_LABEL_FORMAT.format(date), isToday: day === todayDay };
+      }),
+    };
+  }, [year, month, todayKey]);
 
   const prevMonth = () => setMiniDate(new Date(year, month - 1, 1));
   const nextMonth = () => setMiniDate(new Date(year, month + 1, 1));
@@ -217,7 +238,7 @@ export function CalendarSidebar({
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen, onMobileClose]);
 
-  if (collapsed) {
+  if (collapsed && isDesktop) {
     return (
       // On mobile, collapsed sidebar is fully hidden (mobile uses drawer instead)
       <div className="hidden md:flex w-12 border-r border-border bg-card flex-col items-center pt-4">
@@ -236,7 +257,13 @@ export function CalendarSidebar({
   }
 
   const sidebarContent = (
-    <div className="w-64 border-r border-border bg-card flex flex-col h-full">
+    <div
+      className={
+        isDesktop
+          ? "w-64 border-r border-border bg-card flex flex-col h-full"
+          : "w-[min(18rem,85vw)] h-dvh overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)] border-r border-border bg-card flex flex-col"
+      }
+    >
       {/* Header row: title + collapse (desktop) or close (mobile) */}
       <div className="flex items-center justify-between p-3 border-b border-border">
         <span className="text-sm font-semibold">Calendars</span>
@@ -286,34 +313,25 @@ export function CalendarSidebar({
               {d}
             </div>
           ))}
-          {Array.from({ length: firstDay }).map((_, i) => (
+          {Array.from({ length: miniGrid.firstDay }).map((_, i) => (
             <div key={`empty-${i}`} />
           ))}
-          {Array.from({ length: daysInMonth }).map((_, i) => {
-            const day = i + 1;
-            const isToday =
-              today !== null &&
-              day === today.getDate() &&
-              month === today.getMonth() &&
-              year === today.getFullYear();
-            const clickDate = new Date(year, month, day);
-            return (
-              <button
-                key={day}
-                type="button"
-                onClick={() => onMiniDateClick?.(clickDate)}
-                aria-label={clickDate.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}
-                aria-current={isToday ? "date" : undefined}
-                className={`text-xs py-1 min-h-9 md:min-h-0 md:text-[11px] md:py-0.5 rounded-full cursor-pointer select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  isToday
-                    ? "bg-primary text-primary-foreground font-bold"
-                    : "hover:bg-accent"
-                }`}
-              >
-                {day}
-              </button>
-            );
-          })}
+          {miniGrid.days.map(({ day, date, label, isToday }) => (
+            <button
+              key={day}
+              type="button"
+              onClick={() => onMiniDateClick?.(date)}
+              aria-label={label}
+              aria-current={isToday ? "date" : undefined}
+              className={`text-xs py-1 min-h-9 md:min-h-0 md:text-[11px] md:py-0.5 rounded-full cursor-pointer select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                isToday
+                  ? "bg-primary text-primary-foreground font-bold"
+                  : "hover:bg-accent"
+              }`}
+            >
+              {day}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -457,7 +475,7 @@ export function CalendarSidebar({
                 <button
                   onClick={() => onLocationFilter(null)}
                   title="Clear location filter"
-                  className="text-xs md:text-[11px] px-2 py-1 md:px-1.5 md:py-0.5 rounded-full border bg-primary text-primary-foreground border-primary"
+                  className="text-xs md:text-[11px] px-2 py-1 min-h-8 md:min-h-0 md:px-1.5 md:py-0.5 rounded-full border bg-primary text-primary-foreground border-primary"
                 >
                   {locationFilter} ×
                 </button>
@@ -503,7 +521,7 @@ export function CalendarSidebar({
                 <button
                   onClick={() => onCategoryFilter(null)}
                   title="Clear category filter"
-                  className="text-xs md:text-[11px] px-2 py-1 md:px-1.5 md:py-0.5 rounded-full border bg-primary text-primary-foreground border-primary"
+                  className="text-xs md:text-[11px] px-2 py-1 min-h-8 md:min-h-0 md:px-1.5 md:py-0.5 rounded-full border bg-primary text-primary-foreground border-primary"
                 >
                   {CATEGORY_LABELS[categoryFilter]} ×
                 </button>
@@ -525,27 +543,17 @@ export function CalendarSidebar({
     </div>
   );
 
-  return (
-    <>
-      {/* Desktop sidebar — always rendered, hidden on mobile */}
-      <div className="hidden md:flex shrink-0">
-        {sidebarContent}
-      </div>
+  if (isDesktop) {
+    return <div className="flex shrink-0">{sidebarContent}</div>;
+  }
 
-      {/* Mobile drawer overlay */}
-      {mobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
-          {/* Scrim */}
-          <div
-            className="absolute inset-0 bg-black/40"
-            onClick={onMobileClose}
-          />
-          {/* Drawer panel */}
-          <div className="relative z-10 flex h-full">
-            {sidebarContent}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
+  // Mobile drawer overlay — mounted only while open
+  return mobileOpen ? (
+    <div className="fixed inset-0 z-50 flex">
+      {/* Scrim */}
+      <div className="absolute inset-0 bg-black/40" onClick={onMobileClose} />
+      {/* Drawer panel */}
+      <div className="relative z-10 flex h-full">{sidebarContent}</div>
+    </div>
+  ) : null;
+});

@@ -5,7 +5,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { getEventTheme } from "@/lib/event-themes";
 import { getTeamKit } from "@/lib/team-kits";
 import { getTeamFlag } from "@/lib/team-flags";
-import { useWorldCupMatches } from "@/lib/use-worldcup-matches";
+import { isInTournamentWindow, useWorldCupMatches } from "@/lib/use-worldcup-matches";
 
 // Pre-baked confetti burst (fixed offsets/colours so it never re-randomizes on
 // re-render). Each piece flies up-and-out then falls; see `confettiBurst` in CSS.
@@ -246,7 +246,7 @@ export function FootballMascot() {
 
   // Match-day awareness: does the supported team play today? If so the mascot
   // flies a national-flag pennant. Best-effort — no team or no fixtures → off.
-  const { matches } = useWorldCupMatches(active && !!theme.favouriteTeam);
+  const { matches } = useWorldCupMatches(active && !!theme.favouriteTeam && isInTournamentWindow());
   const teamFlag = getTeamFlag(theme.favouriteTeam);
   const matchDay =
     !!theme.favouriteTeam &&

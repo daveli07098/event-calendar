@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
-import { useWorldCupMatches } from "@/lib/use-worldcup-matches";
+import { isInTournamentWindow, useWorldCupMatches } from "@/lib/use-worldcup-matches";
 
 /** A match counts as "live" for ~2h after kickoff (no scores needed). */
 const LIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -54,7 +54,7 @@ function shortCountdown(ms: number): string {
 export function WorldCupTabFlair() {
   const { theme } = useTheme();
   const active = theme.eventTheme === "worldcup";
-  const { matches } = useWorldCupMatches(active);
+  const { matches } = useWorldCupMatches(active && isInTournamentWindow());
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const originalTitle = useRef<string | null>(null);

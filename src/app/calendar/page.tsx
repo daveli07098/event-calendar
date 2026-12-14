@@ -30,35 +30,11 @@ export default async function CalendarPage() {
   // Join the site-shared calendar first so its events are part of everything below.
   await ensureSiteCalendarMembership(uid);
 
-  // Own calendars
-  const ownedCalendars = await prisma.calendar.findMany({
-    where: { userId: uid },
-    include: {
-      members: {
-        include: { user: { select: { id: true, name: true, email: true, image: true } } },
-      },
+  const memberInclude = {
+    members: {
+      include: { user: { select: { id: true, name: true, email: true, image: true } } },
     },
-    orderBy: { createdAt: "asc" },
-  });
-
-  // Calendars joined as member
-  const memberships = await prisma.calendarMember.findMany({
-    where: { userId: uid },
-    include: {
-      calendar: {
-        include: {
-          members: {
-            include: { user: { select: { id: true, name: true, email: true, image: true } } },
-          },
-        },
-      },
-    },
-  });
-
-  const allCalendarIds = [
-    ...ownedCalendars.map((c) => c.id),
-    ...memberships.map((m) => m.calendarId),
-  ];
+  };
 
   // Get events for the current month range (all accessible calendars)
   const now = new Date();
@@ -67,20 +43,36 @@ export default async function CalendarPage() {
   start.setDate(start.getDate() - 7);
   end.setDate(end.getDate() + 7);
 
-  const events = await prisma.event.findMany({
-    where: {
-      calendarId: { in: allCalendarIds },
-      startTime: { lte: end },
-      endTime: { gte: start },
-    },
-    include: { calendar: true },
-    orderBy: { startTime: "asc" },
-  });
-
   // Upcoming agenda window: yesterday .. +AGENDA_DAYS
   const agendaFrom = new Date(now.getTime() - 86400000);
   const agendaTo = new Date(now.getTime() + AGENDA_DAYS * 86400000);
-  const agendaEvents = await loadAgendaEvents(uid, agendaFrom, agendaTo);
+
+  // The four reads are independent, so they run concurrently. Events filter by
+  // calendar ownership/membership in the query itself (same set as the ids of
+  // the owned + joined calendars) rather than waiting on the calendar lookups.
+  const [ownedCalendars, memberships, events, agendaEvents] = await Promise.all([
+    // Own calendars
+    prisma.calendar.findMany({
+      where: { userId: uid },
+      include: memberInclude,
+      orderBy: { createdAt: "asc" },
+    }),
+    // Calendars joined as member
+    prisma.calendarMember.findMany({
+      where: { userId: uid },
+      include: { calendar: { include: memberInclude } },
+    }),
+    prisma.event.findMany({
+      where: {
+        calendar: { OR: [{ userId: uid }, { members: { some: { userId: uid } } }] },
+        startTime: { lte: end },
+        endTime: { gte: start },
+      },
+      include: { calendar: true },
+      orderBy: { startTime: "asc" },
+    }),
+    loadAgendaEvents(uid, agendaFrom, agendaTo),
+  ]);
 
   // Serialize
   function serializeMember(m: { id: string; calendarId: string; userId: string; role: string; joinedAt: Date; user: { id: string; name: string | null; email: string | null; image: string | null } }) {
