@@ -1,15 +1,35 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useTheme } from "@/context/ThemeContext";
 import { mutate } from "@/lib/mutate";
 import { REMINDERS_CALENDAR_NAME, remindersCalendarVisible } from "@/lib/calendar-names";
 import { CalendarView } from "@/components/calendar/CalendarView";
 import { CalendarSidebar } from "@/components/calendar/CalendarSidebar";
+import {
+  QuickFilterBar,
+  useQuickFilter,
+  isSaleEvent,
+  type QuickFilterCounts,
+} from "@/components/calendar/QuickFilterBar";
 import { SiteBanner } from "@/components/banner/SiteBanner";
 import type { AgendaEvent } from "@/lib/agenda";
 import type { CalendarType, EventType, EventCategory, BookmarkedEvent } from "@/types";
+
+/** Same tally the tag-location route returns, from the server-rendered agenda —
+ *  fills the quick filter bar until the (idle-deferred) full counts arrive. */
+function agendaQuickCounts(events: AgendaEvent[] | undefined): QuickFilterCounts {
+  const counts: QuickFilterCounts = { categories: {}, sales: 0 };
+  for (const e of events ?? []) {
+    if (isSaleEvent(e.calendarName, e.category)) counts.sales++;
+    else if (e.category) {
+      const cat = e.category as EventCategory;
+      counts.categories[cat] = (counts.categories[cat] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
 
 // Everything below is off the critical path: dialogs only matter after a tap,
 // the World Cup decorations only under that theme. ssr:false is fine here (this
@@ -67,11 +87,17 @@ export function CalendarPageClient({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   // Filters start unset (show everything) and are remembered across visits: a
   // first-time user sees all events, while a returning user gets back whatever
-  // they last had (e.g. Hong Kong + Concert). Persisted in localStorage below.
-  const [categoryFilter, setCategoryFilter] = useState<EventCategory | null>(null);
+  // they last had (e.g. Hong Kong + Concert). Persisted in localStorage below
+  // (location) and by useQuickFilter (categories / ticket sales, ec-quick-filter).
+  // The quick filter restore is skipped while the reminders calendar is hidden,
+  // for the same reason as the location restore below.
+  const [quickFilter, setQuickFilter] = useQuickFilter(remindersCalendarVisible(initialCalendars));
   const [locationFilter, setLocationFilter] = useState<string | null>(null);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
   const [locationCounts, setLocationCounts] = useState<Record<string, number>>({});
+  const agendaCounts = useMemo(() => agendaQuickCounts(initialAgendaEvents), [initialAgendaEvents]);
+  const [fetchedQuickCounts, setFetchedQuickCounts] = useState<QuickFilterCounts | null>(null);
+  const quickCounts = fetchedQuickCounts ?? agendaCounts;
   const [bookmarks, setBookmarks] = useState<BookmarkedEvent[]>([]);
   // Ref to CalendarView's gotoDate function (set by CalendarView via callback)
   const gotoDateRef = useRef<((date: Date) => void) | null>(null);
@@ -96,9 +122,8 @@ export function CalendarPageClient({
       try {
         const raw = localStorage.getItem("calendar.filters");
         if (raw) {
-          const f = JSON.parse(raw) as { category?: unknown; location?: unknown };
+          const f = JSON.parse(raw) as { location?: unknown };
           // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore on mount
-          if (typeof f.category === "string") setCategoryFilter(f.category as EventCategory);
           if (typeof f.location === "string") setLocationFilter(f.location);
         }
       } catch { /* corrupt/blocked storage → stay unfiltered */ }
@@ -111,21 +136,25 @@ export function CalendarPageClient({
   useEffect(() => {
     if (!filtersLoaded) return;
     try {
-      localStorage.setItem(
-        "calendar.filters",
-        JSON.stringify({ category: categoryFilter, location: locationFilter }),
-      );
+      // Category lives in ec-quick-filter now; only location is kept here.
+      localStorage.setItem("calendar.filters", JSON.stringify({ location: locationFilter }));
     } catch { /* storage unavailable — non-fatal */ }
-  }, [filtersLoaded, categoryFilter, locationFilter]);
+  }, [filtersLoaded, locationFilter]);
 
-  // Fetch location counts on mount (for sidebar chips)
+  // Fetch location counts (sidebar chips) and quick filter counts on mount.
   // Deferred to idle so it doesn't contend with first paint.
   useEffect(() => {
     let cancelled = false;
     const load = () => {
       fetch("/api/events/tag-location")
         .then((r) => r.json())
-        .then((d) => { if (!cancelled && d.counts) setLocationCounts(d.counts); })
+        .then((d) => {
+          if (cancelled) return;
+          if (d.counts) setLocationCounts(d.counts);
+          if (d.categoryCounts && typeof d.salesCount === "number") {
+            setFetchedQuickCounts({ categories: d.categoryCounts, sales: d.salesCount });
+          }
+        })
         .catch(() => null);
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -188,10 +217,10 @@ export function CalendarPageClient({
   // calendars / filters are read through refs so the callbacks stay stable and
   // the memoized sidebar doesn't re-render on every unrelated state change.
   const calendarsRef = useRef(calendars);
-  const filtersRef = useRef({ category: categoryFilter, location: locationFilter });
+  const filtersRef = useRef({ quick: quickFilter, location: locationFilter });
   useEffect(() => {
     calendarsRef.current = calendars;
-    filtersRef.current = { category: categoryFilter, location: locationFilter };
+    filtersRef.current = { quick: quickFilter, location: locationFilter };
   });
 
   const handleCalendarToggle = useCallback(async (id: string, visible: boolean) => {
@@ -215,20 +244,21 @@ export function CalendarPageClient({
           prev.map((c) => (c.id === id ? { ...c, isVisible: visible } : c))
         );
         if (clearsFilters) {
-          setCategoryFilter(null);
+          // Ticket sales live in their own calendar, so only categories drop.
+          setQuickFilter((q) => ({ ...q, categories: [] }));
           setLocationFilter(null);
         }
       },
       rollback: () => {
         setCalendars(previousCalendars);
         if (clearsFilters) {
-          setCategoryFilter(previousFilters.category);
+          setQuickFilter(previousFilters.quick);
           setLocationFilter(previousFilters.location);
         }
       },
       fallbackError: "Failed to update calendar visibility.",
     });
-  }, []);
+  }, [setQuickFilter]);
 
   const handleAddCalendar = useCallback(async (name: string, color: string) => {
     const result = await mutate<CalendarType>("/api/calendars", {
@@ -272,13 +302,20 @@ export function CalendarPageClient({
           onAddCalendar={openAddCalendar}
           mobileOpen={mobileSidebarOpen}
           onMobileClose={closeMobileSidebar}
-          categoryFilter={categoryFilter}
-          onCategoryFilter={setCategoryFilter}
           locationFilter={locationFilter}
           onLocationFilter={setLocationFilter}
           locationCounts={locationCounts}
           onMiniDateClick={handleMiniDateClick}
           visibleDate={visibleDate}
+        />
+        {/* Quick filter row + calendar. min-w-0 lets the chip row scroll
+            inside the column instead of widening the page. */}
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
+        <QuickFilterBar
+          value={quickFilter}
+          onChange={setQuickFilter}
+          counts={quickCounts}
+          className="shrink-0 px-3 pt-2 pb-1 md:px-4 md:pt-3"
         />
         <CalendarView
           calendars={calendars}
@@ -291,7 +328,7 @@ export function CalendarPageClient({
           onEventClose={handleEventClose}
           onSearchOpen={openSearch}
           onMobileMenuOpen={openMobileSidebar}
-          categoryFilter={categoryFilter}
+          quickFilter={quickFilter}
           locationFilter={locationFilter}
           onGotoDateReady={handleGotoDateReady}
           onVisibleDateChange={setVisibleDate}
@@ -299,6 +336,7 @@ export function CalendarPageClient({
           onBookmarkSelect={handleBookmarkSelect}
           onBookmarkToggle={handleBookmarkToggle}
         />
+        </div>
       </div>
       {addCalendarEverOpened && (
         <AddCalendarDialog

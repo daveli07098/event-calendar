@@ -2,11 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writableCalendarIds } from "@/lib/event-access";
+import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 // Rules shared with CalendarView's location filter — counts and filtering must agree.
 import { LOCATION_RULES, detectLocationTag as detectCountry } from "@/lib/location-tags";
 
 // ---------------------------------------------------------------------------
-// GET — return location distribution counts
+// GET — return location distribution counts, plus the quick filter bar's
+// category / ticket-sale counts for upcoming events (still running or later).
+// One query: the category/sales tallies ride on the location scan.
 // ---------------------------------------------------------------------------
 export async function GET(_req: NextRequest) {
   const session = await auth();
@@ -20,18 +23,40 @@ export async function GET(_req: NextRequest) {
 
   const events = await prisma.event.findMany({
     where: { calendarId: { in: calIds } },
-    select: { id: true, title: true, location: true },
+    select: {
+      id: true,
+      title: true,
+      location: true,
+      category: true,
+      endTime: true,
+      calendar: { select: { name: true } },
+    },
   });
 
+  const now = Date.now();
   const countryCounts: Record<string, number> = {};
+  const categoryCounts: Record<string, number> = {};
+  let salesCount = 0;
   let untagged = 0;
   for (const ev of events) {
     const c = detectCountry(ev.title, ev.location);
     if (c) countryCounts[c] = (countryCounts[c] ?? 0) + 1;
     else untagged++;
+
+    if (ev.endTime.getTime() < now) continue;
+    // Same partition as the quick filter: sale windows (and the legacy
+    // "ticket" category) count as Ticket sales, never under their category.
+    if (ev.calendar.name === SALE_TICKET_CALENDAR_NAME || ev.category === "ticket") salesCount++;
+    else if (ev.category) categoryCounts[ev.category] = (categoryCounts[ev.category] ?? 0) + 1;
   }
 
-  return NextResponse.json({ counts: countryCounts, untagged, total: events.length });
+  return NextResponse.json({
+    counts: countryCounts,
+    untagged,
+    total: events.length,
+    categoryCounts,
+    salesCount,
+  });
 }
 
 // ---------------------------------------------------------------------------

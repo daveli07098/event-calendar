@@ -88,6 +88,39 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     }
   });
 
+  it("applies the quick filter (categories OR ticket sales) in Upcoming and calendar views", async () => {
+    const saleCal = { ...calendars[0], id: "cal-sale", name: "sale-ticket" } as CalendarType;
+    const cals = [calendars[0], saleCal];
+    const agenda = [
+      { ...agendaEvent, id: "concert", category: "concert" },
+      { ...agendaEvent, id: "film", category: "film" },
+      { ...agendaEvent, id: "sale", category: "concert", calendarId: "cal-sale", calendarName: "sale-ticket", isSale: true },
+    ];
+    const quickFilter = { categories: ["concert" as const], sales: false };
+    const { rerender } = render(
+      <CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={cals} quickFilter={quickFilter} />,
+    );
+    // Concert alone → only the non-sale concert
+    expect(screen.getByTestId("agenda-mock")).toHaveTextContent("1");
+    rerender(
+      <CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={cals} quickFilter={{ ...quickFilter, sales: true }} />,
+    );
+    expect(screen.getByTestId("agenda-mock")).toHaveTextContent("2");
+  });
+
+  it("applies the quick filter to FullCalendar events", async () => {
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    const concert = { ...ev("concert", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert" } as EventType;
+    const film = { ...ev("film", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "film" } as EventType;
+    await act(async () => {
+      render(
+        <CalendarView initialEvents={[concert, film]} calendars={calendars} quickFilter={{ categories: ["film"], sales: false }} />,
+      );
+    });
+    const fc = latestFCProps?.events as { id: string }[];
+    expect(fc.map((e) => e.id)).toEqual(["film"]);
+  });
+
   it("respects a stored view", async () => {
     localStorage.setItem("calendar.view", "timeGridWeek");
     await act(async () => { render(<CalendarView initialEvents={[]} calendars={calendars} />); });

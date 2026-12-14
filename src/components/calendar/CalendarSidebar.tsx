@@ -4,8 +4,7 @@ import { memo, useState, useEffect, useMemo, type ReactNode } from "react";
 import { Plus, ChevronLeft, ChevronRight, ChevronDown, Users, Megaphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import type { CalendarType, EventCategory } from "@/types";
-import { EVENT_CATEGORIES, CATEGORY_LABELS } from "@/types";
+import type { CalendarType } from "@/types";
 import { TICKET_CALENDAR_NAMES } from "@/lib/calendar-names";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 
@@ -17,9 +16,6 @@ interface CalendarSidebarProps {
   mobileOpen?: boolean;
   /** Mobile: callback to close the drawer */
   onMobileClose?: () => void;
-  /** Active category filter — null = show all */
-  categoryFilter?: EventCategory | null;
-  onCategoryFilter?: (cat: EventCategory | null) => void;
   /** Active location (country) filter — null = show all */
   locationFilter?: string | null;
   onLocationFilter?: (loc: string | null) => void;
@@ -146,8 +142,6 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   onAddCalendar,
   mobileOpen = false,
   onMobileClose,
-  categoryFilter,
-  onCategoryFilter,
   locationFilter,
   onLocationFilter,
   locationCounts,
@@ -163,7 +157,6 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     calendars: true,
     location: true,
-    category: true,
   });
   useEffect(() => {
     try {
@@ -499,45 +492,6 @@ export const CalendarSidebar = memo(function CalendarSidebar({
           </SidebarSection>
         )}
 
-        {/* Category filter chips */}
-        {onCategoryFilter && (
-          <SidebarSection
-            id="category"
-            label="Category"
-            open={openSections.category}
-            onToggle={() => toggleSection("category")}
-            action={
-              categoryFilter ? (
-                <button
-                  onClick={() => onCategoryFilter(null)}
-                  className="text-[10px] text-muted-foreground hover:text-foreground"
-                >
-                  Clear
-                </button>
-              ) : undefined
-            }
-            collapsedSummary={
-              categoryFilter ? (
-                <button
-                  onClick={() => onCategoryFilter(null)}
-                  title="Clear category filter"
-                  className="text-xs md:text-[11px] px-2 py-1 min-h-8 md:min-h-0 md:px-1.5 md:py-0.5 rounded-full border bg-primary text-primary-foreground border-primary"
-                >
-                  {CATEGORY_LABELS[categoryFilter]} ×
-                </button>
-              ) : undefined
-            }
-          >
-            <TagFilter
-              active={categoryFilter ?? null}
-              onSelect={onCategoryFilter}
-              items={EVENT_CATEGORIES.map((cat) => ({
-                key: cat,
-                label: CATEGORY_LABELS[cat],
-              }))}
-            />
-          </SidebarSection>
-        )}
         </div>
       </div>
     </div>

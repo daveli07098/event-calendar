@@ -21,7 +21,7 @@ import type {
 } from "@fullcalendar/interaction";
 import { Plus, Search } from "lucide-react";
 import { toast } from "sonner";
-import type { CalendarType, EventType, EventFormData, EventCategory, BookmarkedEvent } from "@/types";
+import type { CalendarType, EventType, EventFormData, BookmarkedEvent } from "@/types";
 import { CATEGORY_EMOJI } from "@/types";
 import { EventModal } from "@/components/events/EventModal";
 import { detectLocationTag } from "@/lib/location-tags";
@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
 import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongEvent, type AgendaEvent } from "@/lib/agenda";
 import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
+import { isSaleEvent, matchesQuickFilter, type QuickFilterState } from "@/components/calendar/QuickFilterBar";
 
 /** "upcoming" is our own agenda (outside FullCalendar); the rest are FC view names. */
 export type CalendarViewName = "upcoming" | "dayGridMonth" | "timeGridWeek" | "timeGridDay" | "listWeek";
@@ -145,8 +146,8 @@ interface CalendarViewProps {
   onEventOpen?: (id: string, startTime: string) => void;
   /** Called when the event modal closes — used to clear the URL params */
   onEventClose?: () => void;
-  /** Active category filter — null = show all */
-  categoryFilter?: EventCategory | null;
+  /** Quick filter bar selection (categories OR ticket sales) — empty/undefined = show all */
+  quickFilter?: QuickFilterState;
   /** Active location (country) filter — null = show all */
   locationFilter?: string | null;
   /** Called on mount with a gotoDate function so parent can navigate the calendar */
@@ -161,7 +162,7 @@ interface CalendarViewProps {
   onBookmarkToggle?: (eventId: string, bookmarked: boolean) => Promise<void>;
 }
 
-export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, calendars, openEventId, onOpenEventHandled, onSearchOpen, onMobileMenuOpen, onEventOpen, onEventClose, categoryFilter, locationFilter, onGotoDateReady, onVisibleDateChange, bookmarks, onBookmarkSelect, onBookmarkToggle }: CalendarViewProps) {
+export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, calendars, openEventId, onOpenEventHandled, onSearchOpen, onMobileMenuOpen, onEventOpen, onEventClose, quickFilter, locationFilter, onGotoDateReady, onVisibleDateChange, bookmarks, onBookmarkSelect, onBookmarkToggle }: CalendarViewProps) {
   const [events, setEvents] = useState<EventType[]>(initialEvents);
   const [agendaEvents, setAgendaEvents] = useState<AgendaEvent[]>(initialAgendaEvents ?? []);
   // Always starts as "upcoming" (SSR-safe); the stored / deep-link view is
@@ -349,6 +350,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     .filter((c) => c.isVisible)
     .map((c) => c.id);
 
+  // Calendar name per id — quick filter needs it to tell ticket sales apart.
+  const calendarNameById = new Map(calendars.map((c) => [c.id, c.name]));
+
   // One predicate for FullCalendar events and the Upcoming agenda
   const passesFilters = (e: {
     calendarId: string;
@@ -357,7 +361,13 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     location?: string | null;
   }) => {
     if (!visibleCalendarIds.includes(e.calendarId)) return false;
-    if (categoryFilter && e.category !== categoryFilter) return false;
+    if (
+      quickFilter &&
+      !matchesQuickFilter(quickFilter, {
+        category: e.category,
+        isSale: isSaleEvent(calendarNameById.get(e.calendarId), e.category),
+      })
+    ) return false;
     if (locationFilter) {
       // Match the same way the sidebar chip counts do (title + location against
       // the shared LOCATION_RULES) — a substring check on location alone hides
