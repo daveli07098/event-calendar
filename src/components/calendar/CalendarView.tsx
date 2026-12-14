@@ -1090,7 +1090,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
                   onClick={() => changeViewTo(t.view)}
                   className={cn(
                     "rounded px-2 py-1 text-xs md:px-3 md:text-sm transition-colors",
-                    isMobile && "flex-1 min-h-10",
+                    isMobile && "flex-1 min-h-10 px-1 whitespace-nowrap",
                     t.view === view
                       ? "bg-primary text-primary-foreground"
                       : "hover:bg-muted",

@@ -315,7 +315,7 @@ export function CalendarPageClient({
           value={quickFilter}
           onChange={setQuickFilter}
           counts={quickCounts}
-          className="shrink-0 px-3 pt-2 pb-1 md:px-4 md:pt-3"
+          className="shrink-0 px-3 scroll-px-3 pt-2 pb-1 md:px-4 md:scroll-px-4 md:pt-3"
         />
         <CalendarView
           calendars={calendars}
