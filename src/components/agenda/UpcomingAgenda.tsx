@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { AGENDA_DAYS, groupAgenda, type AgendaEvent } from "@/lib/agenda";
+import {
+  AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDaySpanLabel, groupAgenda, isLongEvent, type AgendaEvent,
+} from "@/lib/agenda";
 import { CATEGORY_EMOJI, type EventCategory } from "@/types";
 
 interface UpcomingAgendaProps {
@@ -19,21 +21,39 @@ interface UpcomingAgendaProps {
 
 const MIN = 60_000;
 const COMPACT_DAYS = 5;
+/** Upcoming days rendered before the "Show more" button (the window itself is AGENDA_DAYS). */
+const INITIAL_VISIBLE_DAYS = 14;
+
+// Intl.DateTimeFormat construction is costly; these run per row every minute.
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+const dayHeaderFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
+});
 
 function clock(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(
-    new Date(iso),
-  );
+  let f = clockFormatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    clockFormatters.set(timeZone, f);
+  }
+  return f.format(new Date(iso));
 }
 
-function dayHeader(date: string, timeZone: string): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
-  }).formatToParts(d);
+function dayHeader(date: string): string {
+  const parts = dayHeaderFormatter.formatToParts(new Date(`${date}T12:00:00Z`));
   const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  void timeZone;
   return `${g("weekday")} ${g("day")} ${g("month")}`;
+}
+
+/** Long runs (exhibitions, pop-ups) read by their dates; short events keep their clock. */
+function isRun(e: AgendaEvent, timeZone: string): boolean {
+  return isLongEvent(e, timeZone) && eventDaySpan(e, timeZone).multiDay;
+}
+
+/** "Oct 30 – Jan 12 · day 47 of 75" for long runs, else null. */
+function runLabel(e: AgendaEvent, now: number, timeZone: string): string | null {
+  if (!isRun(e, timeZone)) return null;
+  return formatDaySpanLabel(eventDaySpan(e, timeZone), dayKey(new Date(now), timeZone)).text;
 }
 
 /** "35 min", "2 h", "6 d" */
@@ -48,12 +68,12 @@ function emojiFor(category?: string | null): string {
   return category && category in CATEGORY_EMOJI ? CATEGORY_EMOJI[category as EventCategory] : "";
 }
 
-function timeLabel(e: AgendaEvent, timeZone: string): string {
-  return e.allDay ? "All day" : clock(e.start, timeZone);
+function timeLabel(e: AgendaEvent, now: number, timeZone: string): string {
+  return runLabel(e, now, timeZone) ?? (e.allDay ? "All day" : clock(e.start, timeZone));
 }
 
 function countdownChip(e: AgendaEvent, now: number, timeZone: string): string | null {
-  if (e.allDay) return null;
+  if (e.allDay || isRun(e, timeZone)) return null;
   const s = new Date(e.start).getTime();
   const en = new Date(e.end).getTime();
   if (s > now) return `in ${span(s - now)}`;
@@ -119,7 +139,7 @@ function EventCard({
       <Accent color={e.color} />
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">{timeLabel(e, timeZone)}</div>
+          <div className="text-xs text-muted-foreground">{timeLabel(e, now, timeZone)}</div>
           <div className={cn("truncate font-medium", large ? "text-base" : "text-sm")}>
             {emoji && <span className="mr-1">{emoji}</span>}
             {e.title}
@@ -137,9 +157,10 @@ function EventCard({
 }
 
 function CompactRow({
-  e, timeZone, onClick,
-}: { e: AgendaEvent; timeZone: string; onClick?: (id: string) => void }) {
+  e, now, timeZone, onClick,
+}: { e: AgendaEvent; now: number; timeZone: string; onClick?: (id: string) => void }) {
   const emoji = emojiFor(e.category);
+  const run = runLabel(e, now, timeZone);
   return (
     <button
       type="button"
@@ -147,19 +168,23 @@ function CompactRow({
       className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
     >
       <span aria-hidden className="h-4 w-1 shrink-0 rounded-full" style={{ backgroundColor: e.color }} />
-      <span className="w-12 shrink-0 text-xs text-muted-foreground">{e.allDay ? "All day" : clock(e.start, timeZone)}</span>
+      <span className="w-12 shrink-0 text-xs text-muted-foreground">{e.allDay || run ? "All day" : clock(e.start, timeZone)}</span>
       <span className="min-w-0 truncate">{emoji && `${emoji} `}{e.title}</span>
+      {/* Multi-day run: its dates don't fit the time column, so they trail the title */}
+      {run && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{run}</span>}
     </button>
   );
 }
 
 function Ongoing({
-  events, now, onClick,
-}: { events: AgendaEvent[]; now: number; onClick?: (id: string) => void }) {
+  events, now, timeZone, onClick,
+}: { events: AgendaEvent[]; now: number; timeZone: string; onClick?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   if (!events.length) return null;
   const first = events[0];
-  const endsIn = span(new Date(first.end).getTime() - now);
+  const todayKey = dayKey(new Date(now), timeZone);
+  const label = (e: AgendaEvent) => formatDaySpanLabel(eventDaySpan(e, timeZone), todayKey);
+  const firstLabel = label(first);
   return (
     <div data-testid="ongoing" className="rounded-md px-2 py-1 text-xs text-muted-foreground">
       <button
@@ -169,7 +194,7 @@ function Ongoing({
         className="flex w-full items-center justify-between gap-2 text-left hover:text-foreground"
       >
         <span className="min-w-0 truncate">
-          🖼 {events.length} ongoing · {first.title} ends in {endsIn}
+          🖼 {events.length} ongoing · {first.title} {firstLabel.until} ({firstLabel.progress})
           {events.length > 1 ? " …" : ""}
         </span>
         {open ? <ChevronUp className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
@@ -185,7 +210,7 @@ function Ongoing({
             >
               <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: e.color }} />
               <span className="truncate">{e.title}</span>
-              <span className="shrink-0 text-muted-foreground">· {span(new Date(e.end).getTime() - now)}</span>
+              <span className="shrink-0 text-muted-foreground">· {label(e).text}</span>
             </button>
           ))}
         </div>
@@ -213,6 +238,15 @@ export function UpcomingAgenda({ events, timeZone, days, onEventClick, compact =
     () => groupAgenda(events, new Date(now), timeZone, windowDays),
     [events, now, timeZone, windowDays],
   );
+  // The full window is long (AGENDA_DAYS); show the first two weeks and let the
+  // rest unfold on request. Compact and short windows are shown as-is.
+  const [showAll, setShowAll] = useState(false);
+  const collapsible = !compact && windowDays > INITIAL_VISIBLE_DAYS;
+  const lastInitialKey = addDaysToKey(dayKey(new Date(now), timeZone), INITIAL_VISIBLE_DAYS - 1);
+  const visibleUpcoming = collapsible && !showAll
+    ? groups.upcoming.filter((d) => d.date <= lastInitialKey)
+    : groups.upcoming;
+  const hiddenDays = groups.upcoming.length - visibleUpcoming.length;
 
   return (
     <div data-testid="upcoming-agenda" className={cn("space-y-4", compact && "space-y-3")}>
@@ -240,7 +274,7 @@ export function UpcomingAgenda({ events, timeZone, days, onEventClick, compact =
             ))}
           </div>
         )}
-        <Ongoing events={groups.ongoing} now={now} onClick={onEventClick} />
+        <Ongoing events={groups.ongoing} now={now} timeZone={timeZone} onClick={onEventClick} />
       </section>
 
       {groups.tomorrow.length > 0 && (
@@ -254,16 +288,26 @@ export function UpcomingAgenda({ events, timeZone, days, onEventClick, compact =
         </section>
       )}
 
-      {groups.upcoming.map((d) => (
-        <section key={d.date} aria-label={dayHeader(d.date, timeZone)}>
-          <Heading>{dayHeader(d.date, timeZone)}</Heading>
+      {visibleUpcoming.map((d) => (
+        <section key={d.date} aria-label={dayHeader(d.date)}>
+          <Heading>{dayHeader(d.date)}</Heading>
           <div>
             {d.events.map((e) => (
-              <CompactRow key={e.id} e={e} timeZone={timeZone} onClick={onEventClick} />
+              <CompactRow key={e.id} e={e} now={now} timeZone={timeZone} onClick={onEventClick} />
             ))}
           </div>
         </section>
       ))}
+
+      {hiddenDays > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="w-full rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          Show more ({hiddenDays} {hiddenDays === 1 ? "day" : "days"})
+        </button>
+      )}
     </div>
   );
 }

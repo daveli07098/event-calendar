@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { groupAgenda, isLongEvent, isLongSpan, dayKey, type AgendaEvent } from "./agenda";
+import {
+  groupAgenda, isLongEvent, isLongSpan, dayKey, eventDaySpan, formatDaySpanLabel, type AgendaEvent,
+} from "./agenda";
+import { venueTimeZone } from "./event-timezone";
 
 const TZ = "Asia/Hong_Kong";
 // 2026-10-26 10:00 HK
@@ -158,5 +161,73 @@ describe("all-day date handling", () => {
     const g = groupAgenda([legacy], now, TZ);
     expect(ids(g.today)).toEqual(["old"]);
     expect(g.tomorrow).toEqual([]);
+  });
+});
+
+describe("eventDaySpan / formatDaySpanLabel", () => {
+  // The real case: exhibition stored as a TIMED run, 00:00 Tokyo on the first
+  // day (= 23:00 HKT the day before) to 20:00 Tokyo on the last day.
+  const tokyo = ev("haikyu", "2026-10-29T15:00:00Z", "2027-01-12T11:00:00Z", {
+    title: "古舘春一 ハイキュー!! 展 挑戦者たち",
+    location: "森アーツセンターギャラリー, 東京都港区六本木6-10-1",
+  });
+
+  it("counts a venue-midnight timed run in the venue's zone", () => {
+    expect(venueTimeZone({ title: tokyo.title, location: tokyo.location ?? null })).toBe("Asia/Tokyo");
+    // Viewer-zone counting is what put the bar on Oct 29 before
+    expect(dayKey(new Date(tokyo.start), TZ)).toBe("2026-10-29");
+    expect(eventDaySpan(tokyo, TZ)).toEqual({
+      firstDay: "2026-10-30", lastDay: "2027-01-12", multiDay: true, venueTimeZone: "Asia/Tokyo",
+    });
+  });
+
+  it("labels the Tokyo run with range and progress", () => {
+    const span = eventDaySpan(tokyo, TZ);
+    expect(formatDaySpanLabel(span, "2026-12-15")).toEqual({
+      range: "Oct 30 – Jan 12",
+      progress: "day 47 of 75",
+      until: "until Jan 12",
+      text: "Oct 30 – Jan 12 · day 47 of 75",
+    });
+    expect(formatDaySpanLabel(span, "2026-10-27").progress).toBe("starts in 3 days");
+    expect(formatDaySpanLabel(span, "2026-10-29").progress).toBe("starts tomorrow");
+    expect(formatDaySpanLabel(span, "2026-10-30").progress).toBe("starts today");
+    expect(formatDaySpanLabel(span, "2027-01-12").progress).toBe("ends today");
+    expect(formatDaySpanLabel(span, "2027-01-13").progress).toBe("ended");
+  });
+
+  it("places the Tokyo run under its venue start day in the agenda", () => {
+    const g = groupAgenda([tokyo], new Date("2026-10-27T02:00:00Z"), TZ);
+    expect(g.upcoming.map((d) => d.date)).toEqual(["2026-10-30"]);
+  });
+
+  it("UTC-midnight all-day rows use their stored dates (exclusive end)", () => {
+    const run = ev("run", "2026-11-03T00:00:00Z", "2026-11-10T00:00:00Z", { allDay: true });
+    for (const tz of [TZ, "America/New_York"]) {
+      expect(eventDaySpan(run, tz)).toMatchObject({ firstDay: "2026-11-03", lastDay: "2026-11-09", multiDay: true });
+    }
+  });
+
+  it("legacy 16:00Z (HKT-midnight) all-day rows resolve in the viewer zone", () => {
+    const legacy = ev("old", "2026-10-31T16:00:00Z", "2026-11-03T16:00:00Z", { allDay: true });
+    expect(eventDaySpan(legacy, TZ)).toMatchObject({ firstDay: "2026-11-01", lastDay: "2026-11-03", multiDay: true });
+    const oneDay = ev("one", "2026-10-31T16:00:00Z", "2026-11-01T16:00:00Z", { allDay: true });
+    expect(eventDaySpan(oneDay, TZ)).toMatchObject({ firstDay: "2026-11-01", lastDay: "2026-11-01", multiDay: false });
+  });
+
+  it("short overnight timed events abroad stay single-run in the viewer zone", () => {
+    // 23:30–00:30 Tokyo = 22:30–23:30 HKT: one HK day, not a run
+    const gig = ev("gig", "2026-11-01T14:30:00Z", "2026-11-01T15:30:00Z", { location: "Zepp Haneda, Tokyo, Japan" });
+    expect(eventDaySpan(gig, TZ)).toMatchObject({ firstDay: "2026-11-01", lastDay: "2026-11-01", multiDay: false, venueTimeZone: null });
+    // 22:00–02:00 HKT crosses midnight but is not a multi-day run
+    const late = ev("late", "2026-11-01T22:00:00+08:00", "2026-11-02T02:00:00+08:00");
+    expect(eventDaySpan(late, TZ)).toMatchObject({ firstDay: "2026-11-01", lastDay: "2026-11-02", multiDay: false });
+  });
+
+  it("is safe on empty / invalid input", () => {
+    expect(eventDaySpan({ start: "", end: "", allDay: false }, TZ).multiDay).toBe(false);
+    expect(eventDaySpan({ start: "2026-11-01T10:00:00Z", end: null, allDay: false }, TZ)).toMatchObject({
+      firstDay: "2026-11-01", lastDay: "2026-11-01", multiDay: false,
+    });
   });
 });

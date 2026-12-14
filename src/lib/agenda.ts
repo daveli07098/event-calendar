@@ -7,6 +7,8 @@
  * into "ongoing" so they do not crowd the day lists.
  */
 
+import { venueTimeZone } from "./event-timezone";
+
 export interface AgendaEvent {
   id: string;
   title: string;
@@ -118,6 +120,103 @@ export function isLongEvent(e: AgendaEvent, timeZone: string): boolean {
   return isLongSpan(e, timeZone);
 }
 
+/** Calendar-day extent of an event, for display. Day keys are inclusive. */
+export interface DaySpan {
+  firstDay: string; // YYYY-MM-DD
+  lastDay: string; // YYYY-MM-DD, inclusive
+  /** Reads as a run of days (all-day over 2+ days, or timed lasting 24h+ across days) — show dates, not clock times. */
+  multiDay: boolean;
+  /** Zone the timed day keys were computed in when it is the venue's, not the viewer's. */
+  venueTimeZone: string | null;
+}
+
+type SpanInput = {
+  start: string | Date;
+  end?: string | Date | null;
+  allDay: boolean;
+  title?: string;
+  location?: string | null;
+};
+
+/**
+ * The one place that decides which calendar days an event covers for display
+ * (calendar bars, day panel, agenda, event modal).
+ *
+ * - All-day rows: stored at UTC midnight with an exclusive end (legacy rows at
+ *   HKT midnight resolve in `viewerTz`) — via storedDateKey.
+ * - Timed rows lasting 24h+ (exhibitions, pop-ups stored as timed runs): days
+ *   are counted in the venue's zone when it resolves, so a run opening at
+ *   00:00 Tokyo time starts on that Tokyo date rather than 23:00 the previous
+ *   day in Hong Kong.
+ * - Shorter timed rows stay in `viewerTz`, so a 23:30–00:30 gig abroad is not
+ *   turned into a two-day run.
+ *
+ * Does NOT replace isLongSpan (ICS alarms + push reminders depend on that one).
+ */
+export function eventDaySpan(e: SpanInput, viewerTz: string): DaySpan {
+  const s = new Date(e.start);
+  const en = e.end ? new Date(e.end) : s;
+  if (Number.isNaN(s.getTime())) {
+    return { firstDay: "", lastDay: "", multiDay: false, venueTimeZone: null };
+  }
+  const end = Number.isNaN(en.getTime()) || en.getTime() < s.getTime() ? s : en;
+  const durationMs = end.getTime() - s.getTime();
+  let tz = viewerTz;
+  let venueTz: string | null = null;
+  if (!e.allDay && durationMs >= DAY_MS && e.title !== undefined) {
+    const vt = venueTimeZone({ title: e.title, location: e.location ?? null });
+    if (vt && vt !== viewerTz) {
+      tz = vt;
+      venueTz = vt;
+    }
+  }
+  const { first, last } = dayRange({ start: s, end, allDay: e.allDay }, tz);
+  const multiDay = last > first && (e.allDay || durationMs >= DAY_MS);
+  return { firstDay: first, lastDay: last, multiDay, venueTimeZone: venueTz };
+}
+
+const shortDateFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+
+/** "Oct 30" for a YYYY-MM-DD key (no zone shift — the key already is the day). */
+export function formatDayKeyShort(key: string): string {
+  return shortDateFmt.format(new Date(`${key}T12:00:00Z`));
+}
+
+export interface DaySpanLabel {
+  /** "Oct 30 – Jan 12" */
+  range: string;
+  /** "day 47 of 75" / "starts today" / "starts in 3 days" / "ends today" / "ended" */
+  progress: string;
+  /** "until Jan 12" — for tight spots that only have room for the end */
+  until: string;
+  /** range · progress */
+  text: string;
+}
+
+/** Human label for a DaySpan relative to `todayKey` (YYYY-MM-DD in the viewer's zone). */
+export function formatDaySpanLabel(span: DaySpan, todayKey: string): DaySpanLabel {
+  const { firstDay, lastDay } = span;
+  const range =
+    firstDay === lastDay
+      ? formatDayKeyShort(firstDay)
+      : `${formatDayKeyShort(firstDay)} – ${formatDayKeyShort(lastDay)}`;
+  const total = keyToUtcDay(lastDay) - keyToUtcDay(firstDay) + 1;
+  let progress: string;
+  if (todayKey < firstDay) {
+    const n = keyToUtcDay(firstDay) - keyToUtcDay(todayKey);
+    progress = n === 1 ? "starts tomorrow" : `starts in ${n} days`;
+  } else if (todayKey > lastDay) {
+    progress = "ended";
+  } else if (todayKey === lastDay) {
+    progress = "ends today";
+  } else if (todayKey === firstDay) {
+    progress = "starts today";
+  } else {
+    progress = `day ${keyToUtcDay(todayKey) - keyToUtcDay(firstDay) + 1} of ${total}`;
+  }
+  return { range, progress, until: `until ${formatDayKeyShort(lastDay)}`, text: `${range} · ${progress}` };
+}
+
 export function groupAgenda(
   events: AgendaEvent[],
   now: Date,
@@ -140,8 +239,10 @@ export function groupAgenda(
   const entries: Entry[] = events
     .filter((e) => !e.isSale)
     .map((e) => {
-      const r = dayRange(e, timeZone);
-      return { e, ...r, long: isLongSpan(e, timeZone) };
+      // Placement uses the display span (venue days for long timed runs) so a
+      // run sits under the same day its label names; "long" stays isLongSpan.
+      const { firstDay: first, lastDay: last } = eventDaySpan(e, timeZone);
+      return { e, first, last, long: isLongSpan(e, timeZone) };
     });
 
   const ongoing = entries

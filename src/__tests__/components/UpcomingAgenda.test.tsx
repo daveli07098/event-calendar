@@ -78,10 +78,71 @@ describe("UpcomingAgenda", () => {
     );
     const row = screen.getByTestId("ongoing");
     expect(row.textContent).toContain("2 ongoing");
-    expect(row.textContent).toContain("Conan Expo ends in 6 d");
+    // Same date-span label as the calendar (HKT-midnight rows, exclusive end)
+    expect(row.textContent).toContain("Conan Expo until Oct 31 (day 7 of 12)");
     expect(screen.queryByText("Popup")).toBeNull();
     fireEvent.click(screen.getByRole("button", { expanded: false }));
     expect(screen.getByText("Popup")).toBeTruthy();
+    expect(screen.getByText("· Oct 22 – Nov 19 · day 5 of 29")).toBeTruthy();
+  });
+
+  it("labels a long timed run by its venue dates on its start day", () => {
+    render(
+      <UpcomingAgenda
+        events={[
+          ev("Haikyu", "2026-10-29T15:00:00Z", "2027-01-12T11:00:00Z", {
+            title: "古舘春一 ハイキュー!! 展 挑戦者たち",
+            location: "森アーツセンターギャラリー, 東京都港区六本木6-10-1",
+          }),
+        ]}
+        timeZone={TZ}
+      />,
+    );
+    // Opens 00:00 Tokyo (23:00 HKT the day before) — listed under the Tokyo date
+    expect(screen.getByText("Fri 30 Oct")).toBeTruthy();
+    expect(screen.queryByText("Thu 29 Oct")).toBeNull();
+    expect(screen.getByText("Oct 30 – Jan 12 · starts in 4 days")).toBeTruthy();
+  });
+
+  it("shows two weeks of days, then a Show more button for the rest", () => {
+    render(
+      <UpcomingAgenda
+        events={[
+          ev("Near", "2026-11-05T19:00:00+08:00", "2026-11-05T21:00:00+08:00"),
+          ev("Far1", "2026-11-20T19:00:00+08:00", "2026-11-20T21:00:00+08:00"),
+          ev("Far2", "2026-12-10T19:00:00+08:00", "2026-12-10T21:00:00+08:00"),
+        ]}
+        timeZone={TZ}
+      />,
+    );
+    expect(screen.getByText("Near")).toBeTruthy();
+    expect(screen.queryByText("Far1")).toBeNull();
+    const more = screen.getByRole("button", { name: "Show more (2 days)" });
+    fireEvent.click(more);
+    expect(screen.getByText("Far1")).toBeTruthy();
+    expect(screen.getByText("Far2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+  });
+
+  it("collapses an explicit long window too, but not compact / short windows", () => {
+    const far = ev("Far", "2026-11-20T19:00:00+08:00", "2026-11-20T21:00:00+08:00");
+    const { rerender } = render(<UpcomingAgenda events={[far]} timeZone={TZ} days={60} />);
+    expect(screen.getByRole("button", { name: "Show more (1 day)" })).toBeTruthy();
+    rerender(<UpcomingAgenda events={[far]} timeZone={TZ} days={30} compact />);
+    expect(screen.getByText("Far")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+  });
+
+  it("short multi-day timed events keep their clock and countdown", () => {
+    // 30h, two days — not a long run
+    render(
+      <UpcomingAgenda
+        events={[ev("Fest", "2026-10-26T12:00:00+08:00", "2026-10-27T18:00:00+08:00")]}
+        timeZone={TZ}
+      />,
+    );
+    expect(screen.getAllByText("in 2 h").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Oct 26 – Oct 27/)).toBeNull();
   });
 
   it("compact hides days beyond the narrower window", () => {

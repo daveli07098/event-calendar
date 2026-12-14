@@ -33,7 +33,7 @@ import { parseGroupMatch, parseKnockoutMatch } from "@/lib/worldcup";
 import { getTeamFlag } from "@/lib/team-flags";
 import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
-import { AGENDA_DAYS, addDaysToKey, isLongEvent, storedDateKey, type AgendaEvent } from "@/lib/agenda";
+import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongEvent, type AgendaEvent } from "@/lib/agenda";
 import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 
 /** "upcoming" is our own agenda (outside FullCalendar); the rest are FC view names. */
@@ -107,6 +107,25 @@ function isTodayLocal(iso: string): boolean {
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate()
   );
+}
+
+/**
+ * YYYY-MM-DD of the FullCalendar day cell under a pointer event. A multi-day
+ * bar is positioned inside its first cell of the row, so `el.closest()` would
+ * give the segment start; hit-testing the cells' boxes finds the day clicked.
+ */
+function clickedDayUnder(jsEvent: MouseEvent, el: HTMLElement): string | null {
+  const root = el.closest(".fc");
+  if (!root) return null;
+  const { clientX: x, clientY: y } = jsEvent;
+  for (const cell of root.querySelectorAll<HTMLElement>(".fc-daygrid-day[data-date]")) {
+    const r = cell.getBoundingClientRect();
+    if (r.width > 0 && x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+      const d = cell.getAttribute("data-date");
+      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+    }
+  }
+  return null;
 }
 
 interface CalendarViewProps {
@@ -357,19 +376,18 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   const fcEvents = filteredEvents.map((event) => {
     // Multi-day timed events (e.g. popup stores, multi-week runs) are displayed as
     // all-day spanning banners so they visually cover the full date range.
-    // Use local (browser) dates so events crossing UTC midnight on the same local
-    // day (e.g. a 2-hour sports match at 22:00 UTC = 06:00 HKT) are NOT misdetected
-    // as multi-day.
-    const startDateLocal = new Date(event.startTime).toLocaleDateString("en-CA");
-    const endDateLocal = event.endTime
-      ? new Date(event.endTime).toLocaleDateString("en-CA")
-      : startDateLocal;
-    const isMultiDayTimed = !event.allDay && endDateLocal > startDateLocal;
-    // FullCalendar all-day end is exclusive → add 1 calendar day to local endDate
-    const fcEnd = isMultiDayTimed
-      ? new Date(new Date(endDateLocal + "T00:00:00").getTime() + 86400000)
-          .toLocaleDateString("en-CA")
-      : event.endTime;
+    // Day keys come from eventDaySpan: short timed events use local (browser)
+    // dates, so events crossing UTC midnight on the same local day (e.g. a
+    // 2-hour sports match at 22:00 UTC = 06:00 HKT) are NOT misdetected as
+    // multi-day; runs of 24h+ count days in the venue's zone, so an exhibition
+    // opening 00:00 Tokyo time starts on that date, not 23:00 HKT the day before.
+    const span = eventDaySpan(
+      { start: event.startTime, end: event.endTime, allDay: event.allDay, title: event.title, location: event.location },
+      timeZone,
+    );
+    const isMultiDayTimed = !event.allDay && span.lastDay > span.firstDay;
+    // FullCalendar all-day end is exclusive → day after the inclusive last day
+    const fcEnd = isMultiDayTimed ? addDaysToKey(span.lastDay, 1) : event.endTime;
 
     // Ordering rank: everything short (sales included) in plain time order,
     // long (>=3 day) runs pushed below. Sales stay prominent via the Upcoming
@@ -377,28 +395,25 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     const isSale = event.calendar?.name === SALE_TICKET_CALENDAR_NAME;
     const isLong = !isSale && isLongEvent(eventToAgenda(event, calendars), timeZone);
 
+    const color = event.calendar?.color || "#4285f4";
     const base = {
       id: event.id,
       title: event.title,
-      backgroundColor: event.calendar?.color || "#4285f4",
-      borderColor: event.calendar?.color || "#4285f4",
+      backgroundColor: color,
+      borderColor: color,
     };
 
     // List view: FullCalendar repeats a multi-day event under every day it
     // covers. Collapse it to one all-day row on its first visible day and
     // carry the (inclusive) last day so the row can say "until <date>".
     if (view === "listWeek") {
-      // All-day rows are stored at UTC midnight with an exclusive end, so read
-      // them through storedDateKey — the browser-local end-1ms is a day late.
-      const firstDay = event.allDay
-        ? storedDateKey(new Date(event.startTime), true, timeZone)
-        : startDateLocal;
-      const lastDayLocal = event.allDay && event.endTime
-        ? addDaysToKey(storedDateKey(new Date(event.endTime), true, timeZone), -1)
-        : endDateLocal;
+      // All-day rows are stored at UTC midnight with an exclusive end; the
+      // span reads them through storedDateKey (browser-local end-1ms is a day late).
+      const firstDay = span.firstDay;
+      const lastDayLocal = span.lastDay;
       if (lastDayLocal > firstDay) {
         const rowDay = rangeStartLocal && rangeStartLocal > firstDay ? rangeStartLocal : firstDay;
-        const rowEnd = new Date(new Date(rowDay + "T00:00:00").getTime() + 86400000).toLocaleDateString("en-CA");
+        const rowEnd = addDaysToKey(rowDay, 1);
         return {
           ...base,
           start: rowDay,
@@ -411,10 +426,20 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
 
     return {
       ...base,
-      start: isMultiDayTimed ? startDateLocal : event.startTime,
+      // Long runs: faint tint of the calendar color instead of a solid fill
+      // (FC writes backgroundColor inline; color-mix keeps it theme-agnostic).
+      ...(isLong ? { backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` } : {}),
+      start: isMultiDayTimed ? span.firstDay : event.startTime,
       end: fcEnd,
       allDay: event.allDay || isMultiDayTimed,
-      extendedProps: { event, isLong, rank: isLong ? 1 : 0 },
+      extendedProps: {
+        event,
+        isLong,
+        rank: isLong ? 1 : 0,
+        // Display span, so a click on a bar can open the day panel on a day it covers
+        firstDay: span.firstDay,
+        lastDay: span.lastDay,
+      },
     };
   });
 
@@ -462,8 +487,22 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     // Clicking an event in the calendar grid shows the day panel first
     // so the user sees all events for that day before choosing to edit.
     const ev = clickInfo.event.extendedProps.event as EventType;
-    // Use local date (browser timezone) so the panel opens on the correct local day.
-    const date = new Date(ev.startTime).toLocaleDateString("en-CA"); // YYYY-MM-DD local
+    const { firstDay, lastDay } = clickInfo.event.extendedProps as { firstDay?: string; lastDay?: string };
+    let date: string;
+    if (firstDay && lastDay && lastDay > firstDay) {
+      // Multi-day bar: open the day that was clicked, not the run's start day
+      // (which may be weeks outside the visible range).
+      date = clickedDayUnder(clickInfo.jsEvent, clickInfo.el) ?? (() => {
+        const today = dayKey(new Date(), timeZone);
+        if (today >= firstDay && today <= lastDay) return today;
+        return rangeStartLocal && rangeStartLocal > firstDay ? rangeStartLocal : firstDay;
+      })();
+      if (date < firstDay) date = firstDay;
+      if (date > lastDay) date = lastDay;
+    } else {
+      // Use local date (browser timezone) so the panel opens on the correct local day.
+      date = new Date(ev.startTime).toLocaleDateString("en-CA"); // YYYY-MM-DD local
+    }
     setDayPanelDate(date);
     onEventOpen?.(ev.id, ev.startTime);
   };
@@ -754,6 +793,22 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
             </span>
           )}
         </span>
+      );
+    }
+
+    // Long runs (exhibitions, pop-ups) in the Month grid / Week all-day row:
+    // a quiet tinted bar — title only (no location), a "◂" when this row's
+    // segment continues from an earlier week, "until <date>" when room allows.
+    if (event.allDay && event.extendedProps.isLong) {
+      const lastDay = event.extendedProps.lastDay as string | undefined;
+      return (
+        <div className="ec-allday-event ec-long-bar" title={event.title}>
+          {!arg.isStart && <span className="ec-long-cont" aria-hidden="true">◂</span>}
+          <span className="ec-event-title">{titleText}</span>
+          {lastDay && !arg.isEnd && (
+            <span className="ec-long-until">until {formatDayKeyShort(lastDay)}</span>
+          )}
+        </div>
       );
     }
 

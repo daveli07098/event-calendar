@@ -78,6 +78,21 @@ describe("EventModal", () => {
     expect(screen.getByDisplayValue("Room A")).toBeInTheDocument();
   });
 
+  it("shows the date span instead of a venue clock line for a multi-day run", async () => {
+    // Timed run: 00:00 Tokyo Oct 30 (= 23:00 HKT Oct 29) to 20:00 Tokyo Jan 12
+    const run: EventType = {
+      ...existingEvent,
+      id: "evt-run",
+      title: "古舘春一 ハイキュー!! 展 挑戦者たち",
+      location: "森アーツセンターギャラリー, 東京都港区六本木6-10-1",
+      startTime: "2026-10-29T15:00:00Z",
+      endTime: "2027-01-12T11:00:00Z",
+    };
+    render(<EventModal {...baseProps} event={run} initialRange={null} />);
+    expect(await screen.findByText(/^Oct 30 – Jan 12 · /)).toBeInTheDocument();
+    expect(screen.queryByText(/local time at venue/)).toBeNull();
+  });
+
   it("renders delete button only when editing", () => {
     const { rerender } = render(
       <EventModal {...baseProps} event={null} initialRange={null} />

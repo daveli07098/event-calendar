@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { CalendarType, EventType } from "@/types";
 import { CATEGORY_EMOJI } from "@/types";
 import { describeVenueTime, formatClockTime, venueTimeZone } from "@/lib/event-timezone";
+import { dayKey, eventDaySpan, formatDaySpanLabel, type DaySpan } from "@/lib/agenda";
 
 interface DayDetailPanelProps {
   date: string; // "YYYY-MM-DD"
@@ -74,9 +75,27 @@ export function DayDetailPanel({
   // they must not disagree about what time it is. See the note in EventModal for
   // why Theme.timeZone isn't used here.
   const viewerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const todayKey = dayKey(new Date(), viewerTimeZone);
+
+  // Display span per event (venue days for long timed runs) — the same days the
+  // calendar bar covers, so the panel lists a run exactly where the bar sits.
+  const spans = new Map<string, DaySpan>();
+  const spanOf = (e: EventType): DaySpan => {
+    let sp = spans.get(e.id);
+    if (!sp) {
+      sp = eventDaySpan(
+        { start: e.startTime, end: e.endTime, allDay: e.allDay, title: e.title, location: e.location },
+        viewerTimeZone,
+      );
+      spans.set(e.id, sp);
+    }
+    return sp;
+  };
 
   const dayEvents = events
     .filter((e) => {
+      const sp = spanOf(e);
+      if (sp.multiDay) return sp.firstDay <= date && date <= sp.lastDay;
       // Use logical date boundaries rather than just string comparison to handle
       // midnight edges correctly.
       if (e.allDay) {
@@ -174,7 +193,14 @@ export function DayDetailPanel({
                   {event.category ? `${CATEGORY_EMOJI[event.category]} ` : ""}
                   {event.title}
                 </p>
-                {event.allDay ? (
+                {spanOf(event).multiDay ? (
+                  // Multi-day run: clock times weeks apart say nothing — show
+                  // the dates it runs and where today falls in it instead.
+                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                    <CalendarDays className="size-3 shrink-0" />
+                    {formatDaySpanLabel(spanOf(event), todayKey).text}
+                  </p>
+                ) : event.allDay ? (
                   <p className="text-xs text-muted-foreground">All day</p>
                 ) : (() => {
                   const endIso = getTimedEventEnd(event).toISOString();

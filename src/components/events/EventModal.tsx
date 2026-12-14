@@ -34,6 +34,7 @@ import type { CalendarType, EventType, EventFormData, EventCategory } from "@/ty
 import { EVENT_CATEGORIES, CATEGORY_LABELS } from "@/types";
 import { useEventFormState, allDayInputToStoredEnd } from "@/hooks/useEventFormState";
 import { describeVenueTime } from "@/lib/event-timezone";
+import { dayKey, eventDaySpan, formatDaySpanLabel } from "@/lib/agenda";
 import { parseSeat } from "@/lib/seat-parse";
 import { SeatBreakdown } from "@/components/events/SeatBreakdown";
 import { useVenueSeatMaps } from "@/lib/venue-seatmap/use-venue-seatmaps";
@@ -597,11 +598,28 @@ export function EventModal({
               Times in your local timezone ({userTimezone.replace(/_/g, " ")})
             </p>
           )}
-          {venueTimeInfo?.secondaryTime && (
-            <p className="text-xs text-muted-foreground -mt-2">
-              {venueTimeInfo.secondaryTime} local time at venue
-            </p>
-          )}
+          {(() => {
+            // Timed multi-day run (exhibition, pop-up): a venue clock time for
+            // the start alone says little — show the dates it runs instead.
+            // All-day rows don't get the venue line at all, so they're left as-is.
+            const endDate = endTime ? new Date(endTime) : null;
+            const run = !allDay && startDate && endDate && !Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime())
+              ? eventDaySpan({ start: startDate, end: endDate, allDay: false, title, location }, userTimezone)
+              : null;
+            if (run?.multiDay) {
+              return (
+                <p className="text-xs text-muted-foreground -mt-2">
+                  {formatDaySpanLabel(run, dayKey(new Date(), userTimezone)).text}
+                  {run.venueTimeZone ? " (dates at venue)" : ""}
+                </p>
+              );
+            }
+            return venueTimeInfo?.secondaryTime ? (
+              <p className="text-xs text-muted-foreground -mt-2">
+                {venueTimeInfo.secondaryTime} local time at venue
+              </p>
+            ) : null;
+          })()}
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="calendar">Calendar</Label>

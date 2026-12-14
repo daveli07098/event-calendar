@@ -185,20 +185,35 @@
   padding: 0;
 }
 
-/* ── Long multi-day events (pop-ups, exhibitions, fairs): thin, muted, colored left border ── */
+/* ── Long multi-day events (pop-ups, exhibitions, fairs): quiet tinted bar ──
+   The faint calendar-color tint comes from the event's inline backgroundColor
+   (a color-mix set in CalendarView's fcEvents), so the bar shows its real
+   extent without competing with short events' solid fills. FC's segment
+   classes square off the ends that continue into another week; only the real
+   start gets the colored edge. */
 .fc .fc-event.fc-event-long {
-  background: transparent !important;
   border-style: solid !important;
-  border-width: 0 0 0 3px !important;
+  border-width: 0 !important;
+  border-radius: 0;
   box-shadow: none !important;
   color: var(--foreground, inherit);
-  opacity: 0.8;
   font-size: 0.7rem;
   padding-top: 0;
   padding-bottom: 0;
+  overflow: hidden;
+}
+.fc-direction-ltr .fc-event.fc-event-long.fc-event-start {
+  border-left-width: 3px !important;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+.fc-direction-ltr .fc-event.fc-event-long.fc-event-end {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
 }
 
 .fc .fc-event.fc-event-long .ec-event-title {
+  flex: 1 1 auto;
   font-size: 0.7rem;
   font-weight: 400;
   /* !important: FullCalendar's white --fc-event-text-color wins on load order in dev otherwise */
@@ -209,15 +224,39 @@
   white-space: nowrap;
 }
 
-/* The bar has no fill, so FC's default white event text must not leak through;
+/* The tint is faint, so FC's default white event text must not leak through;
    clip to the bar so the title ellipsizes instead of spilling across cells. */
 .fc .fc-event.fc-event-long,
 .fc .fc-event.fc-event-long .fc-event-main {
   color: var(--foreground) !important;
   overflow: hidden;
+  min-width: 0;
 }
 .fc .fc-event.fc-event-long .ec-allday-event {
   min-width: 0;
+}
+
+/* Long bar content: ◂ continuation · title (ellipsized) · "until <date>" */
+.ec-long-bar {
+  container-type: inline-size;
+  gap: 4px;
+}
+.ec-long-bar .ec-long-cont {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+.ec-long-bar .ec-long-until {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 0.65rem;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+/* Too narrow for both: the title wins, the end date drops */
+@container (max-width: 10rem) {
+  .ec-long-bar .ec-long-until {
+    display: none;
+  }
 }
 
 /* Custom event content layouts */
