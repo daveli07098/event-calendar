@@ -13,28 +13,33 @@ const geistSans = Geist({
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
+  preload: false,
   subsets: ["latin"],
 });
 
 const inter = Inter({
   variable: "--font-inter",
+  preload: false,
   subsets: ["latin"],
 });
 
 const roboto = Roboto({
   variable: "--font-roboto",
+  preload: false,
   subsets: ["latin"],
   weight: ["400", "500", "700"],
 });
 
 const poppins = Poppins({
   variable: "--font-poppins",
+  preload: false,
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
 });
 
 const lato = Lato({
   variable: "--font-lato",
+  preload: false,
   subsets: ["latin"],
   weight: ["400", "700"],
 });
@@ -57,6 +62,9 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#3b82f6",
+  // Keep the layout viewport stable-but-resizing when the Android keyboard opens, and let the nav pad for the notch.
+  interactiveWidget: "resizes-content",
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -103,10 +111,10 @@ export default function RootLayout({
         */}
         <script id="theme-boot" dangerouslySetInnerHTML={{ __html: buildThemeBootScript() }} />
       </head>
-      <body className="min-h-full flex flex-col [--app-nav-h:0px] has-[[data-app-nav]]:[--app-nav-h:2.75rem]">
+      <body className="min-h-full flex flex-col [--app-nav-h:0px] has-[[data-app-nav]]:[--app-nav-h:calc(3rem+env(safe-area-inset-top))]">
         <Providers>
           <AppNav />
-          {/* --app-nav-h (set on <body>: 2.75rem while AppNav or its loading placeholder is mounted, else 0) is subtracted by the full-height page shells (calendar, settings, tickets, error/not-found, google connect) so the page never scrolls past the viewport. Nested overlays are unaffected. */}
+          {/* --app-nav-h (set on <body>: 3rem plus the top safe-area inset while AppNav or its loading placeholder is mounted, else 0) is subtracted by the full-height page shells (calendar, settings, tickets, error/not-found, google connect) so the page never scrolls past the viewport. Nested overlays are unaffected. */}
           <div className="flex flex-1 flex-col">
             {children}
           </div>

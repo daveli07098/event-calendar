@@ -30,7 +30,7 @@ export function JoinClient({ token, preview, error }: JoinClientProps) {
 
   if (error || !preview) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-4">
+      <div className="min-h-dvh flex items-center justify-center bg-background p-4">
         <div className="text-center max-w-sm duration-500 animate-in fade-in-0 slide-in-from-bottom-2">
           <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-muted">
             <Link2Off className="size-7 text-muted-foreground" aria-hidden="true" />
@@ -77,7 +77,7 @@ export function JoinClient({ token, preview, error }: JoinClientProps) {
       : "Broadcast — view only";
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+    <div className="min-h-dvh flex items-center justify-center bg-background p-4">
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card shadow-lg p-8 flex flex-col items-center gap-5 duration-500 animate-in fade-in-0 slide-in-from-bottom-2">
         {/* Calendar color circle */}
         <div

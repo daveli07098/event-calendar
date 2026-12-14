@@ -123,7 +123,7 @@ export function InstallPrompt() {
   return (
     <div
       className={cn(
-        "fixed inset-x-3 bottom-24 z-40 mx-auto max-w-md rounded-xl border border-border",
+        "fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md rounded-xl border border-border",
         "bg-card shadow-lg md:hidden",
       )}
       role="dialog"

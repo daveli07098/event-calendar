@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -42,6 +43,12 @@ function prefersDark(): boolean {
 // src/app/layout.tsx, so this call site and the boot script can never drift apart.
 function applyTheme(theme: Theme, isDark: boolean) {
   applyThemeToDocument(theme, isDark, EVENT_THEMES, ACCENT_COLORS, RADIUS_VALUES, FONT_OPTIONS);
+}
+
+function themeEquals(a: Theme, b: Theme): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Theme>;
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -87,8 +94,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         if (userEditedRef.current) return;
         if (data?.theme && typeof data.theme === "object") {
           const serverTheme: Theme = { ...DEFAULT_THEME, ...(data.theme as Partial<Theme>) };
-          setThemeState(serverTheme);
-          applyAndPersist(serverTheme);
+          // Skip when identical to what the cached theme already applied.
+          setThemeState((prev) => {
+            if (themeEquals(prev, serverTheme)) return prev;
+            applyAndPersist(serverTheme);
+            return serverTheme;
+          });
         }
       })
       .catch(() => {/* keep localStorage value on network error */});
@@ -126,8 +137,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [applyAndPersist],
   );
 
+  const value = useMemo(() => ({ theme, setTheme }), [theme, setTheme]);
+
   return (
-    <ThemeContext.Provider value={{ theme, setTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

@@ -8,7 +8,9 @@ import { cn } from "@/lib/utils";
 import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
 
 // Height of the bar; layout.tsx exposes it as --app-nav-h (via the data-app-nav marker) for full-height pages to subtract.
-export const APP_NAV_HEIGHT = "2.75rem";
+export const APP_NAV_HEIGHT = "3rem";
+// Total bar height incl. the notch/status-bar inset (viewportFit: cover); must match --app-nav-h in layout.tsx.
+const NAV_HEIGHT_CLASS = "h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]";
 
 const LINKS = [
   { href: "/", label: "Home", icon: Home },
@@ -34,8 +36,7 @@ export function AppNav() {
       <div
         data-app-nav
         aria-hidden="true"
-        style={{ height: APP_NAV_HEIGHT }}
-        className="sticky top-0 z-30 shrink-0 border-b border-border bg-card"
+        className={cn("sticky top-0 z-30 shrink-0 border-b border-border bg-card", NAV_HEIGHT_CLASS)}
       />
     );
   }
@@ -45,8 +46,7 @@ export function AppNav() {
     <nav
       aria-label="Main"
       data-app-nav
-      style={{ height: APP_NAV_HEIGHT }}
-      className="sticky top-0 z-30 flex shrink-0 items-center gap-1 border-b border-border bg-card px-2 sm:px-4"
+      className={cn("sticky top-0 z-30 flex shrink-0 items-center gap-1 border-b border-border bg-card px-2 sm:px-4", NAV_HEIGHT_CLASS)}
     >
       {LINKS.map(({ href, label, icon: Icon }) => {
         const active = isActive(pathname, href);
@@ -58,7 +58,7 @@ export function AppNav() {
             aria-label={label}
             title={label}
             className={cn(
-              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors",
+              "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors sm:h-8",
               active
                 ? "bg-primary/10 text-primary"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -70,7 +70,7 @@ export function AppNav() {
           </Link>
         );
       })}
-      <ThemeSwitcher className="ml-auto h-8 shrink-0" />
+      <ThemeSwitcher className="ml-auto h-10 shrink-0 sm:h-9" />
     </nav>
   );
 }

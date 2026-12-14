@@ -7,9 +7,25 @@
  * content. Add a caching strategy here later if offline support is wanted.
  */
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", () => {
-  // Network passthrough — no respondWith(), so the browser fetches as usual.
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      // Navigation preload: start the page request in parallel with SW boot instead of after it.
+      self.registration.navigationPreload ? self.registration.navigationPreload.enable() : undefined,
+    ]),
+  ),
+);
+self.addEventListener("fetch", (event) => {
+  // Only navigations are handled (to consume the preload); everything else is a
+  // network passthrough — no respondWith(), so the browser fetches as usual.
+  if (event.request.mode !== "navigate") return;
+  event.respondWith(
+    (async () => {
+      const preloaded = await event.preloadResponse;
+      return preloaded || fetch(event.request);
+    })(),
+  );
 });
 
 // Web push: reminders are sent by /api/push/dispatch (see src/lib/push-reminders.ts).
