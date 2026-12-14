@@ -143,6 +143,14 @@ export function EventModal({
   const [syncTeamsError, setSyncTeamsError] = useState<string | null>(null);
   const [relatedEvents, setRelatedEvents] = useState<RelatedEvent[]>([]);
   const [seatingDragOver, setSeatingDragOver] = useState(false);
+  // Focus the title only for new events on fine pointers — on phones it would
+  // pop the keyboard and cover the dialog.
+  useEffect(() => {
+    if (!open || event || readOnly) return;
+    if (typeof window === "undefined" || !window.matchMedia?.("(pointer: fine)").matches) return;
+    const id = requestAnimationFrame(() => document.getElementById("title")?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [open, event, readOnly]);
   const seatingInputRef = useRef<HTMLInputElement>(null);
   /** Holds scrape + diff result to show a preview before applying */
   const [syncPreview, setSyncPreview] = useState<{
@@ -482,7 +490,7 @@ export function EventModal({
         }
       }}
     >
-      <DialogContent className="sm:max-w-[480px] flex flex-col max-h-[90vh]">
+      <DialogContent className="sm:max-w-[480px] flex flex-col max-h-[calc(100dvh-2rem)]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {readOnly ? "View Event" : event ? "Edit Event" : "New Event"}
@@ -495,7 +503,7 @@ export function EventModal({
                 aria-pressed={isBookmarked}
                 aria-label={isBookmarked ? "Remove bookmark" : "Bookmark this event"}
                 title={isBookmarked ? "Remove bookmark" : "Bookmark this event"}
-                className="text-muted-foreground hover:text-primary transition-colors disabled:opacity-50"
+                className="text-muted-foreground hover:text-primary transition-colors disabled:opacity-50 max-sm:-m-3 max-sm:size-10 max-sm:inline-flex max-sm:items-center max-sm:justify-center"
               >
                 <Bookmark
                   className={`size-4 ${isBookmarked ? "text-primary" : ""}`}
@@ -520,7 +528,6 @@ export function EventModal({
               placeholder="Add title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus
               readOnly={readOnly}
               className={readOnly ? "cursor-default select-text" : ""}
             />
@@ -551,7 +558,7 @@ export function EventModal({
             <Label htmlFor="allDay">All day</Label>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="flex flex-col gap-2">
               <Label htmlFor="start">Start</Label>
               <Input
@@ -585,7 +592,7 @@ export function EventModal({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-6 shrink-0 px-2 text-xs"
+                className="h-6 max-sm:h-10 shrink-0 px-2 text-xs"
                 onClick={swapStartEnd}
               >
                 Swap
@@ -730,7 +737,7 @@ export function EventModal({
                     <span className="text-muted-foreground text-xs shrink-0 tabular-nums">
                       {new Date(re.startTime).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                     </span>
-                    <ArrowRight className="size-3.5 text-muted-foreground shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ArrowRight className="size-3.5 text-muted-foreground shrink-0 opacity-60 md:opacity-0 md:group-hover:opacity-100 transition-opacity" />
                   </button>
                 ))}
               </div>
@@ -827,7 +834,7 @@ export function EventModal({
                     onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                   />
                   <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
-                    <ExternalLink className="size-5 text-white opacity-0 group-hover:opacity-100 drop-shadow transition-opacity" />
+                    <ExternalLink className="size-5 text-white opacity-60 md:opacity-0 md:group-hover:opacity-100 drop-shadow transition-opacity" />
                   </div>
                 </a>
                 {!readOnly && (
@@ -966,15 +973,15 @@ export function EventModal({
                 ))}
               </div>
               <div className="px-3 py-2 border-t bg-muted/30 flex gap-2">
-                <Button size="sm" className="flex-1 h-7 text-xs" onClick={handleApplySync} disabled={syncing}>
+                <Button size="sm" className="flex-1 h-7 max-sm:h-10 text-xs" onClick={handleApplySync} disabled={syncing}>
                   {syncing ? "Applying…" : "Apply All Changes"}
                 </Button>
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSyncPreview(null)}>Dismiss</Button>
+                <Button size="sm" variant="outline" className="h-7 max-sm:h-10 text-xs" onClick={() => setSyncPreview(null)}>Dismiss</Button>
               </div>
             </div>
           )}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2 border-t pt-3 pb-[env(safe-area-inset-bottom)] sm:flex-row sm:items-center sm:justify-between sm:border-t-0 sm:pt-0 sm:pb-0">
+          <div className="flex flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible [&>*]:shrink-0">
             {event && !readOnly && (
               <Button
                 type="button"
@@ -1041,7 +1048,7 @@ export function EventModal({
               </Button>
             )}
           </div>
-          <div className="flex items-center justify-end gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end [&>*]:max-sm:h-10">
             <Button
               type="button"
               variant="outline"

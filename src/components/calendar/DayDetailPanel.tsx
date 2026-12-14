@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { X, Plus, Clock, MapPin, CalendarDays, Bookmark } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,7 +62,7 @@ function locationTag(location: string | null | undefined): string | null {
   return null;
 }
 
-export function DayDetailPanel({
+export const DayDetailPanel = memo(function DayDetailPanel({
   date,
   events,
   onClose,
@@ -134,7 +135,7 @@ export function DayDetailPanel({
 
   const panel = (
     <div className={modal
-      ? "w-full max-h-[70svh] flex flex-col overflow-hidden rounded-t-2xl bg-background"
+      ? "w-full max-h-[70svh] flex flex-col overflow-hidden rounded-t-2xl bg-background pb-[env(safe-area-inset-bottom)]"
       : "w-72 shrink-0 border-l bg-background flex flex-col overflow-hidden"
     }>
       {/* Header */}
@@ -142,7 +143,8 @@ export function DayDetailPanel({
         <p className="text-sm font-semibold">{formatPanelDate(date)}</p>
         <button
           onClick={onClose}
-          className="rounded-md p-1 hover:bg-muted transition-colors"
+          aria-label="Close"
+          className="rounded-md p-1 max-sm:size-10 max-sm:flex max-sm:items-center max-sm:justify-center hover:bg-muted transition-colors"
         >
           <X className="size-4 text-muted-foreground" />
         </button>
@@ -161,7 +163,7 @@ export function DayDetailPanel({
       </div>
 
       {/* Events list */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+      <div className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-0.5">
         {dayEvents.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
             <CalendarDays className="size-8 text-muted-foreground/40" />
@@ -229,7 +231,7 @@ export function DayDetailPanel({
                   <div className="flex items-center gap-1 mt-1 flex-wrap">
                     <MapPin className="size-3 text-muted-foreground shrink-0" />
                     <span
-                      className="text-xs text-muted-foreground truncate max-w-[140px]"
+                      className="text-xs text-muted-foreground truncate max-w-[40vw] sm:max-w-[140px]"
                       title={event.location}
                     >
                       {event.location.split(",")[0]}
@@ -252,7 +254,7 @@ export function DayDetailPanel({
                   aria-pressed={isBookmarked}
                   aria-label={isBookmarked ? "Remove bookmark" : "Bookmark this event"}
                   title={isBookmarked ? "Remove bookmark" : "Bookmark this event"}
-                  className="p-2 mt-1.5 mr-1 shrink-0 text-muted-foreground hover:text-primary transition-colors"
+                  className="p-2 max-sm:min-w-10 max-sm:min-h-10 max-sm:flex max-sm:items-center max-sm:justify-center mt-1.5 mr-1 shrink-0 text-muted-foreground hover:text-primary transition-colors"
                 >
                   <Bookmark
                     className={`size-4 ${isBookmarked ? "text-primary" : ""}`}
@@ -282,4 +284,4 @@ export function DayDetailPanel({
   }
 
   return panel;
-}
+});
