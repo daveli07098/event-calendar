@@ -33,7 +33,7 @@ import { parseGroupMatch, parseKnockoutMatch } from "@/lib/worldcup";
 import { getTeamFlag } from "@/lib/team-flags";
 import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
-import { addDaysToKey, isLongEvent, storedDateKey, type AgendaEvent } from "@/lib/agenda";
+import { AGENDA_DAYS, addDaysToKey, isLongEvent, storedDateKey, type AgendaEvent } from "@/lib/agenda";
 import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 
 /** "upcoming" is our own agenda (outside FullCalendar); the rest are FC view names. */
@@ -50,7 +50,7 @@ const isViewName = (v: unknown): v is CalendarViewName =>
   VIEW_TABS.some((t) => t.view === v);
 
 const AGENDA_PAST_DAYS = 1;
-const AGENDA_FUTURE_DAYS = 14;
+const AGENDA_FUTURE_DAYS = AGENDA_DAYS;
 
 function browserTimeZone(): string {
   try {
@@ -111,7 +111,7 @@ function isTodayLocal(iso: string): boolean {
 
 interface CalendarViewProps {
   initialEvents: EventType[];
-  /** Events for the Upcoming agenda (now-1d .. now+14d), loaded server-side */
+  /** Events for the Upcoming agenda (now-1d .. now+AGENDA_DAYS), loaded server-side */
   initialAgendaEvents?: AgendaEvent[];
   initialNow?: string;
   calendars: CalendarType[];

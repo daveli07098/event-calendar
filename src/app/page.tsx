@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_TIME_ZONE, type Theme } from "@/lib/theme";
 import { loadAgendaEvents } from "@/lib/agenda-data";
+import { AGENDA_DAYS } from "@/lib/agenda";
 import { ensureSiteCalendarMembership } from "@/lib/site-calendar";
 import { HomeDashboard, type HomeBookmark, type HomeNote } from "@/components/home/HomeDashboard";
 
@@ -30,7 +31,7 @@ export default async function HomePage() {
 
   const [user, events, pins, bookmarks, notes] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { name: true, themeSettings: true } }),
-    loadAgendaEvents(userId, new Date(now.getTime() - DAY_MS), new Date(now.getTime() + 14 * DAY_MS)),
+    loadAgendaEvents(userId, new Date(now.getTime() - DAY_MS), new Date(now.getTime() + AGENDA_DAYS * DAY_MS)),
     prisma.eventBookmark.findMany({
       where: { userId, countdown: true, event: { endTime: { gte: now }, ...readable } },
       include: { event: { select: eventSelect } },

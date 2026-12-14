@@ -39,6 +39,8 @@ export const LONG_EVENT_DAYS = 3;
 
 const HOUR_MS = 3_600_000;
 const SALE_WINDOW_DAYS = 7;
+/** How far ahead the Upcoming agenda looks (home + /calendar). */
+export const AGENDA_DAYS = 60;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -120,7 +122,7 @@ export function groupAgenda(
   events: AgendaEvent[],
   now: Date,
   timeZone: string,
-  days = 14,
+  days = AGENDA_DAYS,
 ): AgendaGroups {
   const todayKey = dayKey(now, timeZone);
   const lastWindowKey = addDaysToKey(todayKey, Math.max(days, 1) - 1);

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { groupAgenda, type AgendaEvent } from "@/lib/agenda";
+import { AGENDA_DAYS, groupAgenda, type AgendaEvent } from "@/lib/agenda";
 import { CATEGORY_EMOJI, type EventCategory } from "@/types";
 
 interface UpcomingAgendaProps {
@@ -208,7 +208,7 @@ export function UpcomingAgenda({ events, timeZone, days, onEventClick, compact =
     return () => clearInterval(t);
   }, []);
 
-  const windowDays = days ?? (compact ? COMPACT_DAYS : 14);
+  const windowDays = days ?? (compact ? COMPACT_DAYS : AGENDA_DAYS);
   const groups = useMemo(
     () => groupAgenda(events, new Date(now), timeZone, windowDays),
     [events, now, timeZone, windowDays],

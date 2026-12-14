@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, CalendarDays, Check, Pin, PinOff, Plus, Ticket, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { dayKey, groupAgenda, type AgendaEvent } from "@/lib/agenda";
+import { AGENDA_DAYS, dayKey, groupAgenda, type AgendaEvent } from "@/lib/agenda";
 import { urlFromText } from "@/lib/notes";
 import { buttonVariants } from "@/components/ui/button";
 import { useNow } from "@/hooks/useNow";
@@ -91,7 +91,7 @@ export function countdownLabel(
 }
 
 function summarize(events: AgendaEvent[], now: Date, timeZone: string): string {
-  const g = groupAgenda(events, now, timeZone, 14);
+  const g = groupAgenda(events, now, timeZone, AGENDA_DAYS);
   const parts: string[] = [];
   const n = g.today.length;
   // With no events the Upcoming list already says "Nothing today" — don't repeat it here.
@@ -282,7 +282,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section aria-label="Upcoming" className="min-w-0">
-          <UpcomingAgenda events={events} timeZone={timeZone} days={14} onEventClick={openEvent} initialNow={props.nowIso} />
+          <UpcomingAgenda events={events} timeZone={timeZone} days={AGENDA_DAYS} onEventClick={openEvent} initialNow={props.nowIso} />
           {isEmpty && (
             <div className="mt-4 text-center">
               {/* /calendar has no "create" query param, so this opens the calendar where the + button lives. */}

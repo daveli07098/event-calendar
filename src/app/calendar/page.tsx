@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { ensureSiteCalendarMembership } from "@/lib/site-calendar";
 import { loadAgendaEvents } from "@/lib/agenda-data";
+import { AGENDA_DAYS } from "@/lib/agenda";
 import { CalendarPageClient } from "@/components/calendar/CalendarPageClient";
 
 export const dynamic = "force-dynamic";
@@ -76,9 +77,9 @@ export default async function CalendarPage() {
     orderBy: { startTime: "asc" },
   });
 
-  // Upcoming agenda window: yesterday .. +14 days
+  // Upcoming agenda window: yesterday .. +AGENDA_DAYS
   const agendaFrom = new Date(now.getTime() - 86400000);
-  const agendaTo = new Date(now.getTime() + 14 * 86400000);
+  const agendaTo = new Date(now.getTime() + AGENDA_DAYS * 86400000);
   const agendaEvents = await loadAgendaEvents(uid, agendaFrom, agendaTo);
 
   // Serialize
