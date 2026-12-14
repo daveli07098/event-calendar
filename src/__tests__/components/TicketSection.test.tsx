@@ -320,7 +320,7 @@ describe("TicketSection — Category Detection calendar list", () => {
         if (calendarsCallCount === 1) {
           return Promise.resolve({ ok: false, json: async () => ({}) } as Response);
         }
-        return okJson([{ id: "cal-1", name: "event-reminders", color: "#fff" }]);
+        return okJson([{ id: "cal-1", name: "event-explorer", color: "#fff" }]);
       }
       return okJson({});
     });
@@ -341,7 +341,31 @@ describe("TicketSection — Category Detection calendar list", () => {
       expect(screen.queryByText(/couldn.t load calendars/i)).not.toBeInTheDocument();
     });
     expect(calendarsCallCount).toBe(2);
-    expect(screen.getByText("event-reminders")).toBeInTheDocument();
+    expect(screen.getByText("event-explorer")).toBeInTheDocument();
+  });
+
+  it("selects only the Explorer calendar by default, including under its legacy name", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/calendars") {
+          return okJson([
+            { id: "cal-1", name: "event-reminders", color: "#fff" },
+            { id: "cal-2", name: "My Calendar", color: "#000" },
+          ]);
+        }
+        return okJson({});
+      })
+    );
+
+    render(<TicketSection />);
+    fireEvent.click(screen.getByRole("button", { name: /category detection/i }));
+
+    const checkboxFor = (name: string) =>
+      screen.getByText(name).closest("label")!.querySelector('[role="checkbox"]')!;
+    await waitFor(() => expect(screen.getByText("My Calendar")).toBeInTheDocument());
+    expect(checkboxFor("event-reminders").getAttribute("aria-checked")).toBe("true");
+    expect(checkboxFor("My Calendar").getAttribute("aria-checked")).toBe("false");
   });
 
   it("shows an empty state when the calendar list loads with zero calendars", async () => {

@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import type { AgendaEvent } from "@/lib/agenda";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 import { HomeDashboard, countdownLabel } from "@/components/home/HomeDashboard";
+import { explorerWeek, upcomingSales } from "@/components/home/home-sections";
 
 const TZ = "Asia/Hong_Kong";
 const NOW = "2026-10-26T02:00:00Z"; // 10:00 HK, Monday
@@ -13,7 +15,8 @@ const base = {
   firstName: "Dave",
   nowIso: NOW,
   timeZone: TZ,
-  events: [],
+  events: [] as AgendaEvent[],
+  explorer: [] as AgendaEvent[],
   countdowns: [],
   bookmarks: [],
   notes: [],
@@ -29,6 +32,24 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+let seq = 0;
+function ev(title: string, calendarName: string, start: string, hours = 2, extra: Partial<AgendaEvent> = {}): AgendaEvent {
+  return {
+    id: `e${++seq}`,
+    title,
+    start,
+    end: new Date(new Date(start).getTime() + hours * 3_600_000).toISOString(),
+    allDay: false,
+    calendarId: `cal-${calendarName}`,
+    calendarName,
+    color: "#123456",
+    isSale: calendarName === "sale-ticket",
+    ...extra,
+  };
+}
+
+const section = (name: string) => screen.getByRole("region", { name });
+
 describe("HomeDashboard", () => {
   it("renders the greeting, date and summary", () => {
     render(<HomeDashboard {...base} />);
@@ -40,7 +61,7 @@ describe("HomeDashboard", () => {
 
   it("shows countdown tiles and the empty hint", () => {
     const { unmount } = render(<HomeDashboard {...base} />);
-    expect(screen.getByText(/Pin an event from its bookmark/)).toBeTruthy();
+    expect(within(section("Reminders")).getByText(/Bookmark an event in the calendar/)).toBeTruthy();
     unmount();
     render(
       <HomeDashboard
@@ -125,5 +146,96 @@ describe("HomeDashboard", () => {
     expect(screen.queryByTestId("countdown-tile")).toBeNull();
     fireEvent.click(screen.getByLabelText("Dismiss error"));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("HomeDashboard sections", () => {
+  it("shows an empty state in every section", () => {
+    render(<HomeDashboard {...base} />);
+    expect(within(section("Ticket sales")).getByText(/No ticket sales opening/)).toBeTruthy();
+    expect(within(section("Reminders")).getByText(/Bookmark an event/)).toBeTruthy();
+    expect(within(section("Personal")).getByText(/Nothing coming up in your own calendars/)).toBeTruthy();
+    expect(within(section("This week in Explorer")).getByText(/Nothing new in Event Explorer/)).toBeTruthy();
+    expect(within(section("This week in Explorer")).getByRole("link", { name: /Open calendar/ }).getAttribute("href")).toBe("/calendar");
+  });
+
+  it("splits sale, personal and Explorer events into their own sections", () => {
+    const events = [
+      ev("Sale day 10", "sale-ticket", "2026-11-05T02:00:00Z", 1),
+      ev("Sale day 15", "sale-ticket", "2026-11-10T02:00:00Z", 1),
+      ev("Dentist", "My Calendar", "2026-10-26T06:00:00Z"),
+      ev("Synced standup", "work@gmail.com", "2026-10-27T01:00:00Z", 1, { kind: "personal" }),
+      // An Explorer row that slipped into events must not count as personal.
+      ev("Legacy explorer gig", "event-reminders", "2026-10-26T11:00:00Z"),
+    ];
+    const explorer = [
+      ev("Museum night", "event-reminders", "2026-10-27T10:00:00Z"),
+      ev("Big concert", "event-explorer", "2026-10-29T11:00:00Z", 3, { kind: "explorer" }),
+      ev("Next week fair", "event-explorer", "2026-11-04T02:00:00Z"),
+    ];
+    render(<HomeDashboard {...base} events={events} explorer={explorer} />);
+
+    const sales = within(section("Ticket sales"));
+    expect(sales.getByText("Sale day 10")).toBeTruthy();
+    expect(sales.queryByText("Sale day 15")).toBeNull();
+
+    const personal = within(section("Personal"));
+    expect(personal.getByText("Dentist")).toBeTruthy();
+    expect(personal.getByText("Synced standup")).toBeTruthy();
+    expect(personal.queryByText("Legacy explorer gig")).toBeNull();
+    expect(personal.queryByText("Sale day 10")).toBeNull();
+
+    const strip = within(section("This week in Explorer"));
+    expect(strip.getAllByTestId("explorer-card").map((c) => c.textContent)).toEqual([
+      expect.stringContaining("Museum night"),
+      expect.stringContaining("Big concert"),
+    ]);
+    expect(strip.queryByText("Next week fair")).toBeNull();
+  });
+
+  it("lists a bookmarked sale beyond the 7-day sale window under Reminders and deep-links to its day", () => {
+    render(
+      <HomeDashboard
+        {...base}
+        bookmarks={[
+          { eventId: "s1", title: "Presale", start: "2026-11-05T02:00:00Z", end: "2026-11-05T03:00:00Z", allDay: false, color: "#a0f", countdown: false },
+        ]}
+      />,
+    );
+    const reminders = within(section("Reminders"));
+    const row = reminders.getByTestId("reminder-row");
+    expect(row.textContent).toContain("in 10 days");
+    expect(reminders.getByText("Thu 5 Nov")).toBeTruthy();
+    fireEvent.click(reminders.getByText("Presale"));
+    expect(push).toHaveBeenCalledWith("/calendar?event=s1&date=2026-11-05");
+  });
+
+  it("deep-links a personal event to its own day", () => {
+    render(<HomeDashboard {...base} events={[ev("Dinner", "My Calendar", "2026-10-28T11:00:00Z")]} />);
+    fireEvent.click(within(section("Personal")).getByText("Dinner"));
+    expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/calendar\?event=e\d+&date=2026-10-28$/));
+  });
+});
+
+describe("home section helpers", () => {
+  const now = new Date(NOW);
+
+  it("keeps sale openings within 14 days, soonest first", () => {
+    const later = ev("b", "sale-ticket", "2026-11-08T02:00:00Z");
+    const sooner = ev("a", "sale-ticket", "2026-10-27T02:00:00Z");
+    const tooFar = ev("c", "sale-ticket", "2026-11-10T03:00:00Z");
+    const gone = ev("d", "sale-ticket", "2026-10-26T00:30:00Z");
+    expect(upcomingSales([later, tooFar, sooner, gone], now).map((e) => e.title)).toEqual(["a", "b"]);
+  });
+
+  it("caps the Explorer strip at 8 events starting this week", () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      ev(`x${i}`, "event-explorer", new Date(Date.parse(NOW) + (i + 1) * 3 * 3_600_000).toISOString()),
+    );
+    const ongoing = ev("old run", "event-explorer", "2026-10-01T02:00:00Z", 24 * 40);
+    const week = explorerWeek([ongoing, ...many], now, TZ);
+    expect(week).toHaveLength(8);
+    expect(week[0].e.title).toBe("x0");
+    expect(week.some((x) => x.e.title === "old run")).toBe(false);
   });
 });

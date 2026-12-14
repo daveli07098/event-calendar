@@ -21,6 +21,8 @@ export interface AgendaEvent {
   category?: string | null;
   location?: string | null;
   isSale: boolean;
+  /** Which home section the event belongs to; derived from the calendar name (calendarKind). */
+  kind?: "sale" | "explorer" | "personal";
 }
 
 export interface AgendaDay {

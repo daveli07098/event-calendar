@@ -69,3 +69,10 @@ export function explorerCalendarVisible(
 
 /** @deprecated Use explorerCalendarVisible. */
 export const remindersCalendarVisible = explorerCalendarVisible;
+
+/** User-facing label: "Event Explorer" / "Ticket sales" for the shared calendars, else the stored name. */
+export function calendarDisplayName(name: string): string {
+  if (isExplorerCalendarName(name)) return "Event Explorer";
+  if (isSaleCalendarName(name)) return "Ticket sales";
+  return name;
+}

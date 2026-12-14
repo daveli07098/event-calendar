@@ -1,0 +1,73 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const prismaMock = vi.hoisted(() => ({
+  user: { findUnique: vi.fn() },
+  event: { findMany: vi.fn() },
+  eventBookmark: { findMany: vi.fn() },
+  note: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+import { loadHomeData } from "@/lib/agenda-data";
+
+const NOW = new Date("2026-10-26T02:00:00Z");
+
+function row(id: string, calendarName: string, start: string, days = 0) {
+  const startTime = new Date(start);
+  return {
+    id,
+    title: id,
+    startTime,
+    endTime: new Date(startTime.getTime() + (days || 1 / 12) * 86_400_000),
+    allDay: false,
+    category: null,
+    location: null,
+    calendarId: `cal-${calendarName}`,
+    calendar: { name: calendarName, color: "#123456" },
+  };
+}
+
+type Where = { sourceEventId?: unknown; calendar?: { AND?: unknown } };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  prismaMock.user.findUnique.mockResolvedValue({ name: "Dave", themeSettings: null });
+  prismaMock.note.findMany.mockResolvedValue([]);
+  const period = row("period", "event-explorer", "2026-10-20T02:00:00Z", 30);
+  const other = row("other", "event-explorer", "2026-10-27T02:00:00Z");
+  const visit = row("visit", "My Calendar", "2026-10-28T02:00:00Z");
+  const sale = row("sale", "sale-ticket", "2026-10-30T02:00:00Z");
+  prismaMock.event.findMany.mockImplementation(({ where }: { where: Where }) => {
+    if (where.sourceEventId) return Promise.resolve([{ sourceEventId: "period" }]);
+    if (where.calendar?.AND) return Promise.resolve([period, other]); // Explorer strip query
+    return Promise.resolve([period, visit, sale]); // sale + personal query (period as if shared privately)
+  });
+  prismaMock.eventBookmark.findMany.mockResolvedValue([
+    { countdown: true, event: period },
+    { countdown: false, event: visit },
+  ]);
+});
+
+describe("loadHomeData", () => {
+  it("tags each event with its calendar kind", async () => {
+    const data = await loadHomeData("user-1", NOW);
+    expect(data.events.map((e) => [e.id, e.kind])).toEqual([
+      ["visit", "personal"],
+      ["sale", "sale"],
+    ]);
+    expect(data.events.find((e) => e.id === "sale")?.isSale).toBe(true);
+  });
+
+  it("hides a period event the user scheduled a visit for, but keeps the visit", async () => {
+    const data = await loadHomeData("user-1", NOW);
+    expect(data.explorer.map((e) => e.id)).toEqual(["other"]);
+    expect(data.events.map((e) => e.id)).not.toContain("period");
+    expect(data.bookmarks.map((b) => b.event.id)).toEqual(["visit"]);
+
+    const visitQuery = prismaMock.event.findMany.mock.calls.find(([a]) => a.where.sourceEventId);
+    expect(visitQuery?.[0]).toEqual({
+      where: { sourceEventId: { not: null }, calendar: { userId: "user-1" } },
+      select: { sourceEventId: true },
+    });
+  });
+});

@@ -4,23 +4,20 @@ import { useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, CalendarDays, Check, Pin, PinOff, Plus, Ticket, Trash2, X } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { AGENDA_DAYS, dayKey, groupAgenda, type AgendaEvent } from "@/lib/agenda";
+import { Bell, CalendarDays, Check, Plus, Ticket, Trash2, X } from "lucide-react";
+import { dayKey, type AgendaEvent } from "@/lib/agenda";
 import { urlFromText } from "@/lib/notes";
 import { buttonVariants } from "@/components/ui/button";
 import { useNow } from "@/hooks/useNow";
-import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
+import { TicketSalesSection } from "./TicketSalesSection";
+import { RemindersSection } from "./RemindersSection";
+import { PersonalSection } from "./PersonalSection";
+import { ExplorerStrip } from "./ExplorerStrip";
+import {
+  formatSpan, listDay, personalDays, upcomingReminders, upcomingSales, type HomeBookmark,
+} from "./home-sections";
 
-export interface HomeBookmark {
-  eventId: string;
-  title: string;
-  start: string; // ISO
-  end?: string | null; // ISO; lets a running event read "Now" instead of "Today"
-  allDay: boolean;
-  color: string;
-  countdown: boolean;
-}
+export { countdownLabel, daysUntil, type HomeBookmark } from "./home-sections";
 
 export interface HomeNote {
   id: string;
@@ -32,14 +29,15 @@ interface HomeDashboardProps {
   firstName: string;
   nowIso: string;
   timeZone: string;
+  /** Sale + personal events (Explorer events are ignored here). */
   events: AgendaEvent[];
+  /** Explorer events for the "This week in Explorer" strip. */
+  explorer?: AgendaEvent[];
   countdowns: HomeBookmark[];
   bookmarks: HomeBookmark[];
   notes: HomeNote[];
 }
 
-const HOUR_MS = 3_600_000;
-const MAX_COUNTDOWNS = 4;
 const TICK_MS = 60_000;
 
 function hourIn(date: Date, timeZone: string): number {
@@ -55,57 +53,26 @@ export function greetingFor(hour: number): string {
   return "Good evening";
 }
 
-/** Whole calendar days from `now` to the event's start day, in timeZone. */
-export function daysUntil(startIso: string, now: Date, timeZone: string): number {
-  const a = Date.parse(`${dayKey(now, timeZone)}T00:00:00Z`);
-  const b = Date.parse(`${dayKey(new Date(startIso), timeZone)}T00:00:00Z`);
-  return Math.round((b - a) / 86_400_000);
-}
-
-function clockIn(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(
-    new Date(iso),
-  );
-}
-
-/** Relative wording: "in 2 h", "Tomorrow 19:30", "in 5 days". */
-export function countdownLabel(
-  p: Pick<HomeBookmark, "start" | "end" | "allDay">,
+/** "2 today · 3 sales, next opens in 5 h" — counts only what home shows. */
+function summarize(
+  sales: AgendaEvent[],
+  personalTodayIds: string[],
+  reminderTodayIds: string[],
   now: Date,
-  timeZone: string,
 ): string {
-  const days = daysUntil(p.start, now, timeZone);
-  const ms = new Date(p.start).getTime() - now.getTime();
-  // Never a negative countdown: running timed events read "Now", finished ones "Ended".
-  if (!p.allDay && ms <= 0 && p.end) {
-    return now.getTime() < new Date(p.end).getTime() ? "Now" : "Ended";
-  }
-  if (days < 0) return "Ended";
-  if (days === 0) {
-    if (p.allDay || ms <= 0) return "Today";
-    if (ms < HOUR_MS) return `in ${Math.max(Math.round(ms / 60_000), 1)} min`;
-    return `in ${Math.round(ms / HOUR_MS)} h`;
-  }
-  if (days === 1) return p.allDay ? "Tomorrow" : `Tomorrow ${clockIn(p.start, timeZone)}`;
-  return `in ${days} days`;
-}
-
-function summarize(events: AgendaEvent[], now: Date, timeZone: string): string {
-  const g = groupAgenda(events, now, timeZone, AGENDA_DAYS);
   const parts: string[] = [];
-  const n = g.today.length;
-  // With no events the Upcoming list already says "Nothing today" — don't repeat it here.
+  const n = new Set([...personalTodayIds, ...reminderTodayIds]).size;
+  // With no events each section already has its own empty state — don't repeat it here.
   if (n > 0) parts.push(`${n} event${n === 1 ? "" : "s"} today`);
-  const next = g.sales.find((s) => new Date(s.start).getTime() > now.getTime());
+  const next = sales.find((s) => new Date(s.start).getTime() > now.getTime());
   if (next) {
-    const h = Math.max(Math.round((new Date(next.start).getTime() - now.getTime()) / HOUR_MS), 1);
-    const when = h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
-    parts.push(`${g.sales.length === 1 ? "1 sale opens" : `${g.sales.length} sales, next opens`} in ${when}`);
+    const when = formatSpan(new Date(next.start).getTime() - now.getTime());
+    parts.push(`${sales.length === 1 ? "1 sale opens" : `${sales.length} sales, next opens`} in ${when}`);
   }
   return parts.join(" · ");
 }
 
-const card = "rounded-xl border bg-card p-4";
+const card = "rounded-xl border bg-card p-3 sm:p-4";
 const heading = "mb-3 text-sm font-semibold";
 
 export function HomeDashboard(props: HomeDashboardProps) {
@@ -133,12 +100,24 @@ export function HomeDashboard(props: HomeDashboardProps) {
   const dateLabel = new Intl.DateTimeFormat("en-GB", {
     timeZone, weekday: "long", day: "numeric", month: "long",
   }).format(now);
-  const summary = summarize(events, now, timeZone);
+  const explorer = props.explorer ?? [];
+  const todayKey = dayKey(now, timeZone);
+  const sales = upcomingSales(events, now);
+  const personalToday = personalDays(events, now, timeZone).find((d) => d.date === todayKey)?.items ?? [];
+  const remindersToday = upcomingReminders(bookmarks, now, timeZone).filter(
+    (b) => listDay(b, now, timeZone) === todayKey,
+  );
+  const summary = summarize(
+    sales,
+    personalToday.map((e) => e.id),
+    remindersToday.map((b) => b.eventId),
+    now,
+  );
 
-  const openEvent = (id: string) => {
-    const e = events.find((x) => x.id === id);
-    const date = e ? dayKey(new Date(e.start), timeZone) : dayKey(now, timeZone);
-    router.push(`/calendar?event=${id}&date=${date}`);
+  // Every item carries its own start, so the deep link lands on the right day
+  // even for a bookmark outside the loaded event window.
+  const openEvent = (id: string, startIso: string) => {
+    router.push(`/calendar?event=${id}&date=${dayKey(new Date(startIso), timeZone)}`);
   };
 
   async function setCountdown(b: HomeBookmark, countdown: boolean) {
@@ -249,11 +228,12 @@ export function HomeDashboard(props: HomeDashboardProps) {
     }
   }
 
-  const isEmpty = events.length === 0 && bookmarks.length === 0;
-  const shownPins = pinned.slice(0, MAX_COUNTDOWNS);
+  // Brand-new account: nothing in any section yet.
+  const isEmpty =
+    sales.length === 0 && bookmarks.length === 0 && personalDays(events, now, timeZone).length === 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">
           {greetingFor(hourIn(now, timeZone))}
@@ -280,93 +260,29 @@ export function HomeDashboard(props: HomeDashboardProps) {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <section aria-label="Upcoming" className="min-w-0">
-          <UpcomingAgenda events={events} timeZone={timeZone} days={AGENDA_DAYS} onEventClick={openEvent} initialNow={props.nowIso} />
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-4">
+          <TicketSalesSection sales={sales} now={now} timeZone={timeZone} onOpen={openEvent} />
+          <RemindersSection
+            bookmarks={bookmarks}
+            pinned={pinned}
+            now={now}
+            timeZone={timeZone}
+            onOpen={openEvent}
+            onToggleCountdown={(b, on) => void setCountdown(b, on)}
+          />
+          <PersonalSection events={events} now={now} timeZone={timeZone} onOpen={openEvent} />
           {isEmpty && (
-            <div className="mt-4 text-center">
+            <div className="text-center">
               {/* /calendar has no "create" query param, so this opens the calendar where the + button lives. */}
               <Link href="/calendar" className={buttonVariants({ size: "sm" }) + " max-sm:h-10"}>
                 <Plus /> Create your first event
               </Link>
             </div>
           )}
-        </section>
+        </div>
 
         <aside className="min-w-0 space-y-4">
-          <section aria-label="Countdowns" className={card}>
-            <h2 className={heading}>Countdowns</h2>
-            {shownPins.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Pin an event from its bookmark to count down</p>
-            ) : (
-              <ul className="grid grid-cols-2 gap-2">
-                {shownPins.map((p) => {
-                  const label = countdownLabel(p, now, timeZone);
-                  return (
-                    <li
-                      key={p.eventId}
-                      data-testid="countdown-tile"
-                      className="group relative overflow-hidden rounded-lg border bg-background p-3"
-                    >
-                      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ backgroundColor: p.color }} />
-                      <div className="min-w-0 pl-1 pr-6">
-                        <div className="truncate text-xl font-bold leading-none text-primary">
-                          {label}
-                        </div>
-                        <div className="mt-1 truncate text-xs text-muted-foreground">{p.title}</div>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Unpin countdown for ${p.title}`}
-                        onClick={() => setCountdown(p, false)}
-                        className="absolute right-0 top-0 rounded p-2.5 text-muted-foreground hover:bg-accent sm:right-1 sm:top-1 sm:p-1"
-                      >
-                        <PinOff className="size-3.5" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section aria-label="Bookmarked" className={card}>
-            <h2 className={heading}>Bookmarked</h2>
-            {bookmarks.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing bookmarked in the next 60 days</p>
-            ) : (
-              <ul className="space-y-1">
-                {bookmarks.map((b) => (
-                  <li key={b.eventId} className="flex items-center gap-2 text-sm">
-                    <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: b.color }} />
-                    <button
-                      type="button"
-                      onClick={() => openEvent(b.eventId)}
-                      className="min-w-0 flex-1 truncate text-left hover:underline"
-                    >
-                      {b.title}
-                    </button>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" }).format(new Date(b.start))}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`${b.countdown ? "Unpin" : "Pin"} countdown for ${b.title}`}
-                      aria-pressed={b.countdown}
-                      onClick={() => setCountdown(b, !b.countdown)}
-                      className={cn(
-                        "shrink-0 rounded p-1 hover:bg-accent max-sm:-m-2 max-sm:p-3",
-                        b.countdown ? "text-primary" : "text-muted-foreground",
-                      )}
-                    >
-                      <Pin className="size-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
           <section aria-label="Quick capture" className={card}>
             <h2 className={heading}>Quick capture</h2>
             <form
@@ -449,6 +365,8 @@ export function HomeDashboard(props: HomeDashboardProps) {
           </nav>
         </aside>
       </div>
+
+      <ExplorerStrip events={explorer} now={now} timeZone={timeZone} onOpen={openEvent} />
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { EVENT_CATEGORIES, CATEGORY_LABELS, type EventCategory } from "@/types";
 import { useAbortableRequest } from "@/lib/use-abortable-request";
 import { matchVenueConfig } from "@/lib/venue-seatmap";
+import { EXPLORER_CALENDAR_NAME, calendarDisplayName, isExplorerCalendarName } from "@/lib/calendar-names";
 
 // Only the active mode's code is fetched; the others stay out of the /tickets bundle.
 const SectionLoading = () => (
@@ -306,9 +307,9 @@ export function TicketSection() {
         // Exclude sale-ticket calendar from classification targets
         const filtered = data.filter((c) => c.name !== SALE_CALENDAR_NAME);
         setClassifyCalendars(filtered);
-        // Default: select event-reminders calendar; if absent, select all
+        // Default: select the Event Explorer calendar (current or legacy name); if absent, select all
         const defaultIds = filtered
-          .filter((c) => c.name === "event-reminders")
+          .filter((c) => isExplorerCalendarName(c.name))
           .map((c) => c.id);
         setSelectedClassifyCalIds(new Set(defaultIds.length ? defaultIds : filtered.map((c) => c.id)));
         setClassifyCalLoaded(true);
@@ -593,7 +594,7 @@ export function TicketSection() {
       if (runsToAdd && runsToAdd.length > 0) {
         // Multi-venue tour: one event per selected venue run.
         // Sale-ticket events are created only on the FIRST run to avoid duplication.
-        let calName = "event-reminders";
+        let calName = EXPLORER_CALENDAR_NAME;
         for (const [i, run] of runsToAdd.entries()) {
           const res = await addOneSlot(run.date, ticket.time, run.endDate, ticket.endTime, i > 0, run);
           const data = await res.json();
@@ -605,14 +606,14 @@ export function TicketSection() {
           calName = data.calendarName ?? calName;
           if (i === 0 && data.eventId) setAddedEvent({ id: data.eventId, start: data.start });
         }
-        setAddedCalendarName(calName);
+        setAddedCalendarName(calendarDisplayName(calName));
         setStatus("done");
-        toast.success(`${runsToAdd.length} venue run${runsToAdd.length > 1 ? "s" : ""} added to "${calName}"!`);
+        toast.success(`${runsToAdd.length} venue run${runsToAdd.length > 1 ? "s" : ""} added to "${calendarDisplayName(calName)}"!`);
       } else if (slotsToAdd && slotsToAdd.length > 0) {
         // Multi-slot: one performance event per slot.
         // Sale-ticket events (presale, public sale, etc.) are created only on the FIRST slot
         // — they apply to all performance dates equally and should not be duplicated.
-        let calName = "event-reminders";
+        let calName = EXPLORER_CALENDAR_NAME;
         for (const [i, slot] of slotsToAdd.entries()) {
           const res = await addOneSlot(slot.date, slot.time, slot.endDate, slot.endTime, i > 0);
           const data = await res.json();
@@ -624,9 +625,9 @@ export function TicketSection() {
           calName = data.calendarName ?? calName;
           if (i === 0 && data.eventId) setAddedEvent({ id: data.eventId, start: data.start });
         }
-        setAddedCalendarName(calName);
+        setAddedCalendarName(calendarDisplayName(calName));
         setStatus("done");
-        toast.success(`${slotsToAdd.length} slot${slotsToAdd.length > 1 ? "s" : ""} added to "${calName}"!`);
+        toast.success(`${slotsToAdd.length} slot${slotsToAdd.length > 1 ? "s" : ""} added to "${calendarDisplayName(calName)}"!`);
       } else {
         // Single event
         const res = await addOneSlot(null, null, null, null);
@@ -637,7 +638,7 @@ export function TicketSection() {
           return;
         }
         if (data.eventId) setAddedEvent({ id: data.eventId, start: data.start });
-        setAddedCalendarName(data.calendarName ?? "event-reminders");
+        setAddedCalendarName(data.calendarName ?? EXPLORER_CALENDAR_NAME);
         setStatus("done");
         toast.success(`Event added to "${data.calendarName}"!`);
       }
@@ -673,7 +674,7 @@ export function TicketSection() {
         return;
       }
 
-      setAddedCalendarName("event-reminders");
+      setAddedCalendarName(EXPLORER_CALENDAR_NAME);
       setStatus("done");
       toast.success(`Updated ${selectedFields.size} field${selectedFields.size > 1 ? "s" : ""}!`);
     } catch {
@@ -1189,8 +1190,8 @@ export function TicketSection() {
           <h2 className="text-2xl font-bold">Auto-import your tickets</h2>
           <p className="text-muted-foreground text-sm">
             Paste any event or ticket URL (Eventbrite, Ticketmaster, KKTIX, Accupass, etc.)
-            and AI will extract the details and add it to a{" "}
-            <span className="font-semibold text-foreground">event-reminders</span> calendar.
+            and AI will extract the details and add it to the{" "}
+            <span className="font-semibold text-foreground">Event Explorer</span> calendar.
             Scan the same URL again anytime to check for updates — price changes, new sale dates, etc.
           </p>
         </div>
@@ -1804,7 +1805,7 @@ export function TicketSection() {
                         ? `Add ${selectedVenueRuns.size} venue run${selectedVenueRuns.size !== 1 ? "s" : ""}`
                         : slots.length > 1
                         ? `Add ${selectedSlots.size} slot${selectedSlots.size !== 1 ? "s" : ""}`
-                        : "Add to event-reminders"}
+                        : "Add to Event Explorer"}
                     </Button>
                   )}
                   <Button variant="outline" onClick={handleReset}>Clear</Button>
@@ -1838,7 +1839,7 @@ export function TicketSection() {
                 Saved to <span className="font-semibold">{addedCalendarName}</span>
               </div>
               <div className="flex gap-2">
-                {/* Hard reload so new event-reminders / sale-ticket calendars appear in sidebar.
+                {/* Hard reload so new Event Explorer / sale-ticket calendars appear in sidebar.
                     Deep-links to the created event: opens its modal with the calendar on its month. */}
                 <a
                   href={addedEvent ? `/calendar?event=${addedEvent.id}&date=${addedEvent.start.slice(0, 10)}` : "/calendar"}

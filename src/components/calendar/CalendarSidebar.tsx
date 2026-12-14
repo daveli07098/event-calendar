@@ -5,7 +5,7 @@ import { Plus, ChevronLeft, ChevronRight, ChevronDown, Users, Megaphone, X } fro
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { CalendarType } from "@/types";
-import { TICKET_CALENDAR_NAMES, isExplorerCalendarName, isSaleCalendarName } from "@/lib/calendar-names";
+import { TICKET_CALENDAR_NAMES, calendarDisplayName, isExplorerCalendarName, isSaleCalendarName } from "@/lib/calendar-names";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 interface CalendarSidebarProps {
@@ -35,11 +35,8 @@ interface CalendarSidebarProps {
 export const REMINDER_COLOR = "#f59e0b";
 
 /** Display label only — the stored names stay as they are (legacy included). */
-export function calendarDisplayName(name: string): string {
-  if (isExplorerCalendarName(name)) return "Event Explorer";
-  if (isSaleCalendarName(name)) return "Ticket sales";
-  return name;
-}
+// Display label lives in calendar-names so non-calendar UI (Event Section) shares it.
+export { calendarDisplayName } from "@/lib/calendar-names";
 
 /** Collapsible sidebar section with a chevron header, optional header action,
  *  and an optional summary row shown while collapsed (e.g. the active filter). */
