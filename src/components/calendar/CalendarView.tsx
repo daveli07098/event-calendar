@@ -29,7 +29,7 @@ import { getTeamFlag } from "@/lib/team-flags";
 import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
 import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongSpan, type AgendaEvent } from "@/lib/agenda";
-import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
+import { SALE_TICKET_CALENDAR_NAME, isExplorerCalendarName } from "@/lib/calendar-names";
 import { isSaleEvent, matchesQuickFilter, type QuickFilterState } from "@/components/calendar/QuickFilterBar";
 
 /** "upcoming" is our own agenda (outside FullCalendar); the rest are FC view names. */
@@ -73,6 +73,10 @@ const VIEWS_MOBILE = {
 };
 const EVENT_ORDER = "rank,start,-duration,allDay,title";
 const DEFAULT_COLOR = "#4285f4";
+/** "🔔 Event Reminder" colour — matches the sidebar's virtual row swatch. */
+const REMINDER_COLOR = "#f59e0b";
+const REMINDER_PREFIX = "🔔 ";
+const NO_IDS: ReadonlySet<string> = new Set();
 /** Skip a tab-visible agenda refetch when the last one started this recently. */
 const VISIBLE_REFETCH_MIN_MS = 60_000;
 
@@ -203,7 +207,7 @@ interface CalendarViewProps {
   onEventOpen?: (id: string, startTime: string) => void;
   /** Called when the event modal closes — used to clear the URL params */
   onEventClose?: () => void;
-  /** Quick filter bar selection (categories OR ticket sales) — empty/undefined = show all */
+  /** Quick filter bar selection (categories narrow Explorer events; sales toggle) — undefined = show all */
   quickFilter?: QuickFilterState;
   /** Active location (country) filter — null = show all */
   locationFilter?: string | null;
@@ -211,15 +215,18 @@ interface CalendarViewProps {
   onGotoDateReady?: (fn: (date: Date) => void) => void;
   /** Called whenever FullCalendar's visible period changes (current-range start) — keeps the sidebar mini calendar in step */
   onVisibleDateChange?: (date: Date) => void;
-  /** Bookmarked events (all calendars) — shown in the header 🔖 popover */
+  /** Bookmarked events (all calendars) — shown in the header "Event Reminders" popover */
   bookmarks?: BookmarkedEvent[];
+  /** "🔔 Event Reminder" on: bookmarked events bypass calendar visibility and
+   *  every filter, and are marked with 🔔 in the grid and Upcoming. */
+  showReminders?: boolean;
   /** Open a bookmarked event from the popover */
   onBookmarkSelect?: (eventId: string) => void;
   /** Toggle a bookmark; rejects on API failure so the modal can revert */
   onBookmarkToggle?: (eventId: string, bookmarked: boolean) => Promise<void>;
 }
 
-export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, calendars, openEventId, onOpenEventHandled, onSearchOpen, onMobileMenuOpen, onEventOpen, onEventClose, quickFilter, locationFilter, onGotoDateReady, onVisibleDateChange, bookmarks, onBookmarkSelect, onBookmarkToggle }: CalendarViewProps) {
+export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, calendars, openEventId, onOpenEventHandled, onSearchOpen, onMobileMenuOpen, onEventOpen, onEventClose, quickFilter, locationFilter, onGotoDateReady, onVisibleDateChange, bookmarks, showReminders = false, onBookmarkSelect, onBookmarkToggle }: CalendarViewProps) {
   const [events, setEvents] = useState<EventType[]>(initialEvents);
   const [agendaEvents, setAgendaEvents] = useState<AgendaEvent[]>(initialAgendaEvents ?? []);
   // Always starts as "upcoming" (SSR-safe); the stored / deep-link view is
@@ -319,6 +326,10 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   // result, so concurrent refreshes can't land out of order. Local agenda
   // edits (delete) bump it too, so an in-flight refresh can't resurrect a row.
   const agendaSeqRef = useRef(0);
+  // Period events the user scheduled a visit for (sourceEventId of the visits
+  // seen in the last agenda fetch). AgendaEvent carries no sourceEventId, so
+  // it is captured from the raw /api/events rows; empty for the SSR agenda.
+  const [agendaVisitSources, setAgendaVisitSources] = useState<ReadonlySet<string>>(NO_IDS);
   // When the last agenda refresh started — throttles the tab-visible refetch only.
   const lastAgendaFetchRef = useRef(0);
   const refreshAgenda = useCallback(async () => {
@@ -334,7 +345,10 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       if (!res.ok || seq !== agendaSeqRef.current) return;
       const data: EventType[] = await res.json();
       if (seq !== agendaSeqRef.current) return;
-      if (Array.isArray(data)) setAgendaEvents(data.map((e) => eventToAgenda(e, calendarsRef.current)));
+      if (Array.isArray(data)) {
+        setAgendaEvents(data.map((e) => eventToAgenda(e, calendarsRef.current)));
+        setAgendaVisitSources(new Set(data.flatMap((e) => (e.sourceEventId ? [e.sourceEventId] : []))));
+      }
     } catch { /* keep the existing agenda */ }
   }, []);
 
@@ -445,20 +459,42 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     [calendars],
   );
 
+  const bookmarkedIds = useMemo(() => new Set((bookmarks ?? []).map((b) => b.id)), [bookmarks]);
+  // Events forced visible + marked 🔔 — empty while the Event Reminder switch is off,
+  // so bookmarked events then behave like any other event of their calendar.
+  const reminderIds = showReminders ? bookmarkedIds : NO_IDS;
+
+  // A period event (multi-day run) the user scheduled a visit for is replaced
+  // by that visit everywhere — only hidden while the visit itself is loaded.
+  const visitedPeriodIds = useMemo(() => {
+    const ids = new Set(agendaVisitSources);
+    for (const e of events) if (e.sourceEventId) ids.add(e.sourceEventId);
+    return ids;
+  }, [events, agendaVisitSources]);
+
   // One predicate for FullCalendar events and the Upcoming agenda
   const passesFilters = useCallback((e: {
+    id: string;
     calendarId: string;
     title: string;
     category?: string | null;
     location?: string | null;
   }) => {
+    // Event Reminder: bookmarked events always show — hidden calendar, quick
+    // filter and location filter notwithstanding (events of hidden calendars
+    // are still loaded client-side, only filtered out here).
+    if (visitedPeriodIds.has(e.id)) return false;
+    if (reminderIds.has(e.id)) return true;
     if (!visibleCalendarIds.has(e.calendarId)) return false;
+    // Calendar name per id — the quick filter needs it to tell ticket sales and
+    // Explorer events (the only ones category chips narrow) apart.
+    const calName = calendarById.get(e.calendarId)?.name;
     if (
       quickFilter &&
       !matchesQuickFilter(quickFilter, {
         category: e.category,
-        // Calendar name per id — quick filter needs it to tell ticket sales apart.
-        isSale: isSaleEvent(calendarById.get(e.calendarId)?.name, e.category),
+        isSale: isSaleEvent(calName, e.category),
+        isExplorer: isExplorerCalendarName(calName),
       })
     ) return false;
     if (locationFilter) {
@@ -471,10 +507,39 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       if (!matchesTag && !loc.toLowerCase().includes(locationFilter.toLowerCase())) return false;
     }
     return true;
-  }, [visibleCalendarIds, calendarById, quickFilter, locationFilter]);
+  }, [visitedPeriodIds, reminderIds, visibleCalendarIds, calendarById, quickFilter, locationFilter]);
 
   const filteredEvents = useMemo(() => events.filter(passesFilters), [events, passesFilters]);
-  const filteredAgendaEvents = useMemo(() => agendaEvents.filter(passesFilters), [agendaEvents, passesFilters]);
+  // Upcoming has no bookmark field (AgendaEvent), so reminders get the 🔔 in their title.
+  const filteredAgendaEvents = useMemo(
+    () =>
+      agendaEvents
+        .filter(passesFilters)
+        .map((e) => (reminderIds.has(e.id) ? { ...e, title: REMINDER_PREFIX + e.title } : e)),
+    [agendaEvents, passesFilters, reminderIds],
+  );
+
+  // The server-rendered agenda (loadAgendaEvents) skips the user's hidden
+  // calendars, so a bookmarked event there is missing until the agenda is
+  // refetched through /api/events (which returns hidden calendars too). Do
+  // that once, only when a bookmark inside the window is actually missing.
+  const agendaReminderFetchRef = useRef(false);
+  useEffect(() => {
+    if (agendaReminderFetchRef.current || reminderIds.size === 0 || !bookmarks) return;
+    const known = new Set(agendaEvents.map((e) => e.id));
+    const now = Date.now();
+    const from = now - AGENDA_PAST_DAYS * 86400000;
+    const to = now + AGENDA_FUTURE_DAYS * 86400000;
+    const missing = bookmarks.some(
+      (b) =>
+        !known.has(b.id) &&
+        new Date(b.endTime).getTime() >= from &&
+        new Date(b.startTime).getTime() < to,
+    );
+    if (!missing) return;
+    agendaReminderFetchRef.current = true;
+    void refreshAgenda();
+  }, [reminderIds, bookmarks, agendaEvents, refreshAgenda]);
 
   // Only the FullCalendar grid consumes the display data below; the Upcoming
   // agenda doesn't, so skip that per-event work there.
@@ -524,12 +589,14 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     const { span, isMultiDayTimed, isLong, color } = eventDisplayData.get(event)!;
     // FullCalendar all-day end is exclusive → day after the inclusive last day
     const fcEnd = isMultiDayTimed ? addDaysToKey(span.lastDay, 1) : event.endTime;
+    // Event Reminder: amber border here, 🔔 prefix in renderEventContent
+    const isReminder = reminderIds.has(event.id);
 
     const base = {
       id: event.id,
       title: event.title,
       backgroundColor: color,
-      borderColor: color,
+      borderColor: isReminder ? REMINDER_COLOR : color,
     };
 
     // List view: FullCalendar repeats a multi-day event under every day it
@@ -548,7 +615,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
           start: rowDay,
           end: rowEnd,
           allDay: true,
-          extendedProps: { event, isLong, rank: isLong ? 1 : 0, untilDate: lastDayLocal },
+          extendedProps: { event, isLong, isReminder, rank: isLong ? 1 : 0, untilDate: lastDayLocal },
         };
       }
     }
@@ -564,13 +631,14 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       extendedProps: {
         event,
         isLong,
+        isReminder,
         rank: isLong ? 1 : 0,
         // Display span, so a click on a bar can open the day panel on a day it covers
         firstDay: span.firstDay,
         lastDay: span.lastDay,
       },
     };
-  }), [gridActive, filteredEvents, eventDisplayData, isListView, listRangeStart]);
+  }), [gridActive, filteredEvents, eventDisplayData, isListView, listRangeStart, reminderIds]);
 
   const handleDateSelect = useCallback((selectInfo: DateSelectArg) => {
     // Single all-day click in month view — let dateClick / day panel handle it
@@ -887,7 +955,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     // share one color, so color alone can't tell a concert from an exhibition).
     // World Cup matches keep their own ⚽/🔴 marker instead of doubling up.
     const catEmoji = !wcMatch && ev?.category ? CATEGORY_EMOJI[ev.category] : null;
-    const titleText = wcTitle ?? (catEmoji ? `${catEmoji} ${event.title}` : event.title);
+    const baseTitle = wcTitle ?? (catEmoji ? `${catEmoji} ${event.title}` : event.title);
+    // Event Reminder (bookmarked, switch on) — flagged in fcEvents
+    const titleText = event.extendedProps.isReminder ? REMINDER_PREFIX + baseTitle : baseTitle;
 
     // Short location — first comma-segment (the venue), so same-titled tour
     // stops (e.g. six "Bruno Mars" venue runs) are tellable apart on the grid.
@@ -1023,8 +1093,6 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   // 30 s poll from being torn down and rescanned on every render.
   const timedEvents = useMemo(() => events.filter((e) => !e.allDay), [events]);
 
-  const bookmarkedIds = useMemo(() => new Set((bookmarks ?? []).map((b) => b.id)), [bookmarks]);
-
   const handleUpcomingClick = useCallback((id: string) => openById(id), [openById]);
 
   const closeDayPanel = useCallback(() => setDayPanelDate(null), []);
@@ -1034,6 +1102,23 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       toast.error("Couldn't update bookmark — please try again"),
     );
   }, []);
+
+  // "Schedule my visit": insert the new visit locally so its period disappears
+  // at once, then refetch the agenda for the server's view.
+  const handleVisitCreated = useCallback((visit: EventType) => {
+    setEvents((prev) => (prev.some((e) => e.id === visit.id) ? prev : [...prev, visit]));
+    agendaSeqRef.current++;
+    setAgendaEvents((prev) =>
+      prev.some((e) => e.id === visit.id) ? prev : [...prev, eventToAgenda(visit, calendarsRef.current)],
+    );
+    if (visit.sourceEventId) {
+      const periodId = visit.sourceEventId;
+      setAgendaVisitSources((prev) => new Set(prev).add(periodId));
+    }
+    void refreshAgenda();
+  }, [refreshAgenda]);
+
+  const handleModalOpenEvent = useCallback((id: string) => openById(id), [openById]);
 
   const handlePanelCreateEvent = useCallback((date: string) => {
     setSelectedEvent(null);
@@ -1101,7 +1186,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
                 </button>
               ))}
             </div>
-            {/* Bookmarked events — always one click away, on mobile too */}
+            {/* Event Reminders (bookmarked events) — always one click away, on mobile too */}
             {onBookmarkSelect && (
               <BookmarkPopover bookmarks={bookmarks ?? []} onSelect={onBookmarkSelect} />
             )}
@@ -1283,6 +1368,8 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         readOnly={selectedEventReadOnly}
         bookmarked={selectedEvent ? (bookmarks ?? []).some((b) => b.id === selectedEvent.id) : false}
         onBookmarkToggle={onBookmarkToggle}
+        onVisitCreated={handleVisitCreated}
+        onOpenEvent={handleModalOpenEvent}
       />
       )}
     </>

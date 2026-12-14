@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useTheme } from "@/context/ThemeContext";
 import { mutate } from "@/lib/mutate";
-import { REMINDERS_CALENDAR_NAME, remindersCalendarVisible } from "@/lib/calendar-names";
+import { explorerCalendarVisible, isExplorerCalendarName } from "@/lib/calendar-names";
 import { CalendarView } from "@/components/calendar/CalendarView";
 import { CalendarSidebar } from "@/components/calendar/CalendarSidebar";
 import {
@@ -18,18 +18,22 @@ import type { AgendaEvent } from "@/lib/agenda";
 import type { CalendarType, EventType, EventCategory, BookmarkedEvent } from "@/types";
 
 /** Same tally the tag-location route returns, from the server-rendered agenda —
- *  fills the quick filter bar until the (idle-deferred) full counts arrive. */
+ *  fills the quick filter bar until the (idle-deferred) full counts arrive.
+ *  Category chips only narrow Event Explorer events, so only those are counted. */
 function agendaQuickCounts(events: AgendaEvent[] | undefined): QuickFilterCounts {
   const counts: QuickFilterCounts = { categories: {}, sales: 0 };
   for (const e of events ?? []) {
     if (isSaleEvent(e.calendarName, e.category)) counts.sales++;
-    else if (e.category) {
+    else if (e.category && isExplorerCalendarName(e.calendarName)) {
       const cat = e.category as EventCategory;
       counts.categories[cat] = (counts.categories[cat] ?? 0) + 1;
     }
   }
   return counts;
 }
+
+/** localStorage switch for the sidebar's "🔔 Event Reminder" row ("false" = off). */
+const SHOW_REMINDERS_STORAGE_KEY = "ec-show-reminders";
 
 // Everything below is off the critical path: dialogs only matter after a tap,
 // the World Cup decorations only under that theme. ssr:false is fine here (this
@@ -89,9 +93,14 @@ export function CalendarPageClient({
   // first-time user sees all events, while a returning user gets back whatever
   // they last had (e.g. Hong Kong + Concert). Persisted in localStorage below
   // (location) and by useQuickFilter (categories / ticket sales, ec-quick-filter).
-  // The quick filter restore is skipped while the reminders calendar is hidden,
+  // The quick filter restore is skipped while the Explorer calendar is hidden,
   // for the same reason as the location restore below.
-  const [quickFilter, setQuickFilter] = useQuickFilter(remindersCalendarVisible(initialCalendars));
+  const [quickFilter, setQuickFilter] = useQuickFilter(explorerCalendarVisible(initialCalendars));
+  // "🔔 Event Reminder" — the virtual set of bookmarked events. On (default):
+  // bookmarked events always show, whatever their calendar's visibility or the
+  // filters. Starts on for SSR/hydration; restored + persisted after mount.
+  const [showReminders, setShowReminders] = useState(true);
+  const [remindersLoaded, setRemindersLoaded] = useState(false);
   const [locationFilter, setLocationFilter] = useState<string | null>(null);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
   const [locationCounts, setLocationCounts] = useState<Record<string, number>>({});
@@ -113,12 +122,12 @@ export function CalendarPageClient({
   }, []);
 
   // Restore the user's last filter selection (none for first-time visitors).
-  // Skipped entirely while the reminders calendar is hidden: those filters only
+  // Skipped entirely while the Explorer calendar is hidden: those filters only
   // narrow ticket-derived events, so restoring them there would silently hide
   // everything with no visible cause. Covers the cross-device case where this
   // browser still has filters saved but the calendar was hidden elsewhere.
   useEffect(() => {
-    if (remindersCalendarVisible(initialCalendars)) {
+    if (explorerCalendarVisible(initialCalendars)) {
       try {
         const raw = localStorage.getItem("calendar.filters");
         if (raw) {
@@ -140,6 +149,21 @@ export function CalendarPageClient({
       localStorage.setItem("calendar.filters", JSON.stringify({ location: locationFilter }));
     } catch { /* storage unavailable — non-fatal */ }
   }, [filtersLoaded, locationFilter]);
+
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore on mount
+      if (localStorage.getItem(SHOW_REMINDERS_STORAGE_KEY) === "false") setShowReminders(false);
+    } catch { /* blocked storage → default on */ }
+    setRemindersLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!remindersLoaded) return;
+    try {
+      localStorage.setItem(SHOW_REMINDERS_STORAGE_KEY, String(showReminders));
+    } catch { /* storage unavailable — non-fatal */ }
+  }, [remindersLoaded, showReminders]);
 
   // Fetch location counts (sidebar chips) and quick filter counts on mount.
   // Deferred to idle so it doesn't contend with first paint.
@@ -228,13 +252,13 @@ export function CalendarPageClient({
     // Snapshot so a failed PUT can restore exactly what was on screen before
     // the optimistic flip, instead of silently reverting on the next reload.
     const previousCalendars = calendars;
-    // Hiding the reminders calendar also drops the category/location filters:
+    // Hiding the Explorer calendar also drops the category/location filters:
     // they only narrow ticket-derived events, so leaving them applied would
     // show an empty calendar with no visible explanation. Snapshotted too, so
     // a failed PUT restores the filters along with the visibility.
     const clearsFilters =
       !visible &&
-      calendars.some((c) => c.id === id && c.name === REMINDERS_CALENDAR_NAME && !c.memberRole);
+      calendars.some((c) => c.id === id && isExplorerCalendarName(c.name) && !c.memberRole);
     const previousFilters = filtersRef.current;
     await mutate(`/api/calendars/${id}`, {
       method: "PUT",
@@ -307,6 +331,8 @@ export function CalendarPageClient({
           locationCounts={locationCounts}
           onMiniDateClick={handleMiniDateClick}
           visibleDate={visibleDate}
+          showReminders={showReminders}
+          onShowRemindersChange={setShowReminders}
         />
         {/* Quick filter row + calendar. min-w-0 lets the chip row scroll
             inside the column instead of widening the page. */}
@@ -333,6 +359,7 @@ export function CalendarPageClient({
           onGotoDateReady={handleGotoDateReady}
           onVisibleDateChange={setVisibleDate}
           bookmarks={bookmarks}
+          showReminders={showReminders}
           onBookmarkSelect={handleBookmarkSelect}
           onBookmarkToggle={handleBookmarkToggle}
         />

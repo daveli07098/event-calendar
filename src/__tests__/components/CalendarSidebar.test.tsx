@@ -122,6 +122,30 @@ describe("CalendarSidebar", () => {
     expect(screen.getByText("editor")).toBeInTheDocument();
   });
 
+  it("labels Explorer (both names) and sale-ticket calendars for display", () => {
+    const named: CalendarType[] = [
+      { ...calendars[0], id: "e1", name: "event-explorer" },
+      { ...calendars[0], id: "e2", name: "event-reminders", memberRole: "viewer", isSiteShared: true },
+      { ...calendars[0], id: "t1", name: "sale-ticket" },
+    ];
+    render(<CalendarSidebar {...defaultProps} calendars={named} />);
+    expect(screen.getAllByText("Event Explorer")).toHaveLength(2);
+    expect(screen.getByText("Ticket sales")).toBeInTheDocument();
+    expect(screen.queryByText("event-reminders")).toBeNull();
+  });
+
+  it("renders the virtual 🔔 Event Reminder row with its own switch", async () => {
+    const user = userEvent.setup();
+    const onShowRemindersChange = vi.fn();
+    render(<CalendarSidebar {...defaultProps} showReminders onShowRemindersChange={onShowRemindersChange} />);
+    expect(screen.getByText("🔔 Event Reminder")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Event Reminder color" })).toHaveStyle({ backgroundColor: "#f59e0b" });
+    const toggle = screen.getByRole("switch", { name: "Show Event Reminder" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle);
+    expect(onShowRemindersChange).toHaveBeenCalledWith(false);
+  });
+
   it("closes the mobile drawer on Escape", () => {
     const onMobileClose = vi.fn();
     render(<CalendarSidebar {...defaultProps} mobileOpen onMobileClose={onMobileClose} />);

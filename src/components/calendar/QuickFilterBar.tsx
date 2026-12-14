@@ -8,15 +8,18 @@ import { CATEGORY_LABELS, EVENT_CATEGORIES, type EventCategory } from "@/types";
 
 /**
  * Quick filter selection. Semantics (applied by CalendarView's passesFilters):
- * - nothing selected → every event passes;
- * - otherwise an event passes when it is a ticket sale and `sales` is on, OR it
- *   is a non-sale event whose category is in `categories`.
- * Sales and categories partition the events, so "Concert" shows only concerts
- * (not their sale windows) and "Concert + Ticket sales" shows both.
+ * - category chips narrow Event Explorer events ONLY: nothing selected → every
+ *   Explorer event passes; otherwise a non-sale Explorer event passes when its
+ *   category is in `categories`. Personal-calendar events are never hidden by
+ *   category chips, and neither are ticket sales;
+ * - the Ticket sales chip is a plain visibility toggle for ticket sales, on by
+ *   default (`hideSales: false`). Turning it off hides every sale.
+ * Bookmarked events (Event Reminder) bypass this filter in CalendarView.
  */
 export interface QuickFilterState {
   categories: EventCategory[];
-  sales: boolean;
+  /** True when the user switched the Ticket sales chip off. Default false = sales shown. */
+  hideSales: boolean;
 }
 
 export interface QuickFilterCounts {
@@ -28,7 +31,7 @@ export const QUICK_FILTER_STORAGE_KEY = "ec-quick-filter";
 /** Older single-category filter, seeded once into the quick filter. */
 const LEGACY_FILTERS_KEY = "calendar.filters";
 
-export const EMPTY_QUICK_FILTER: QuickFilterState = { categories: [], sales: false };
+export const EMPTY_QUICK_FILTER: QuickFilterState = { categories: [], hideSales: false };
 
 /** The legacy "ticket" category duplicates the Ticket sales chip, so it folds into it. */
 const SALE_CATEGORY: EventCategory = "ticket";
@@ -38,7 +41,7 @@ const isCategory = (v: unknown): v is EventCategory =>
   typeof v === "string" && (EVENT_CATEGORIES as readonly string[]).includes(v);
 
 export function isQuickFilterActive(f: QuickFilterState): boolean {
-  return f.sales || f.categories.length > 0;
+  return f.hideSales || f.categories.length > 0;
 }
 
 /** A ticket sale = an event in the sale-ticket calendar, or the legacy "ticket" category. */
@@ -46,25 +49,34 @@ export function isSaleEvent(calendarName: string | null | undefined, category: s
   return calendarName === SALE_TICKET_CALENDAR_NAME || category === SALE_CATEGORY;
 }
 
+/**
+ * `isExplorer` = the event lives in the Event Explorer calendar. Omitted means
+ * true (category chips apply); pass false for personal calendars, which only
+ * the sales toggle can affect (legacy "ticket"-category rows count as sales).
+ */
 export function matchesQuickFilter(
   f: QuickFilterState,
-  e: { category?: string | null; isSale: boolean },
+  e: { category?: string | null; isSale: boolean; isExplorer?: boolean },
 ): boolean {
-  if (!isQuickFilterActive(f)) return true;
-  if (e.isSale) return f.sales;
+  if (e.isSale) return !f.hideSales;
+  if (e.isExplorer === false || f.categories.length === 0) return true;
   return isCategory(e.category) && f.categories.includes(e.category);
 }
 
-/** Validates stored JSON; anything malformed yields null (caller keeps defaults). */
+/**
+ * Validates stored JSON; anything malformed yields null (caller keeps defaults).
+ * The old `sales: boolean` field ("show only sales" under the previous
+ * semantics) is ignored: sales are visible unless `hideSales` is stored.
+ */
 export function parseQuickFilter(raw: string | null): QuickFilterState | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { categories?: unknown; sales?: unknown };
+    const v = JSON.parse(raw) as { categories?: unknown; hideSales?: unknown };
     if (!v || typeof v !== "object") return null;
     const categories = Array.isArray(v.categories)
       ? [...new Set(v.categories.filter(isCategory).filter((c) => c !== SALE_CATEGORY))]
       : [];
-    return { categories, sales: v.sales === true };
+    return { categories, hideSales: v.hideSales === true };
   } catch {
     return null;
   }
@@ -74,7 +86,7 @@ export function parseQuickFilter(raw: string | null): QuickFilterState | null {
  * Quick filter state persisted in localStorage. Starts empty on both server and
  * client (hydration-safe) and restores after mount; writes are gated on the
  * restore so it can't clobber storage first. `restore: false` skips the restore
- * (e.g. reminders calendar hidden) but still persists later changes.
+ * (e.g. Explorer calendar hidden) but still persists later changes.
  */
 export function useQuickFilter(restore = true) {
   const [filter, setFilter] = useState<QuickFilterState>(EMPTY_QUICK_FILTER);
@@ -87,10 +99,9 @@ export function useQuickFilter(restore = true) {
         if (!restored) {
           // One-time migration from the sidebar's single category filter.
           const legacy = JSON.parse(localStorage.getItem(LEGACY_FILTERS_KEY) ?? "null") as { category?: unknown } | null;
-          if (legacy && isCategory(legacy.category)) {
-            restored = legacy.category === SALE_CATEGORY
-              ? { categories: [], sales: true }
-              : { categories: [legacy.category], sales: false };
+          // The legacy "ticket" category maps to the default (sales are shown).
+          if (legacy && isCategory(legacy.category) && legacy.category !== SALE_CATEGORY) {
+            restored = { categories: [legacy.category], hideSales: false };
           }
         }
         // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore on mount
@@ -132,8 +143,8 @@ const FADE = "24px";
 interface QuickFilterBarProps {
   value: QuickFilterState;
   onChange: (next: QuickFilterState) => void;
-  /** Upcoming-event counts; categories with 0 (and not selected) are hidden.
-   *  The Ticket sales chip is always shown. */
+  /** Upcoming Event Explorer counts; categories with 0 (and not selected) are
+   *  hidden. The Ticket sales chip is always shown. */
   counts: QuickFilterCounts;
   className?: string;
 }
@@ -216,12 +227,14 @@ export function QuickFilterBar({ value, onChange, counts, className }: QuickFilt
         All
       </button>
       {/* Always shown: counts are upcoming-only, but the filter also applies
-          to past months, so a 0 must not make sales unfilterable. */}
+          to past months, so a 0 must not make sales unhideable. Pressed =
+          sales visible (the default); category chips never hide sales. */}
       <button
         type="button"
-        aria-pressed={value.sales}
-        onClick={() => onChange({ ...value, sales: !value.sales })}
-        className={chipClass(value.sales)}
+        aria-pressed={!value.hideSales}
+        title={value.hideSales ? "Show ticket sales" : "Hide ticket sales"}
+        onClick={() => onChange({ ...value, hideSales: !value.hideSales })}
+        className={chipClass(!value.hideSales)}
       >
         <span aria-hidden="true">🎫</span>
         Ticket sales

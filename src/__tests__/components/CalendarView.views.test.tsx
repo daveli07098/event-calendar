@@ -17,16 +17,23 @@ vi.mock("@fullcalendar/react", () => {
   return { default: FakeFullCalendar };
 });
 vi.mock("@/components/agenda/UpcomingAgenda", () => ({
-  UpcomingAgenda: ({ events }: { events: unknown[] }) =>
-    React.createElement("div", { "data-testid": "agenda-mock" }, String(events.length)),
+  UpcomingAgenda: ({ events }: { events: { title: string }[] }) =>
+    React.createElement(
+      "div",
+      { "data-testid": "agenda-mock", "data-titles": events.map((e) => e.title).join("|") },
+      String(events.length),
+    ),
 }));
 vi.mock("@/components/calendar/EventReminder", () => ({ EventReminder: () => null }));
 vi.mock("@/components/calendar/DayDetailPanel", () => ({ DayDetailPanel: () => null }));
 vi.mock("@/components/calendar/BookmarkPopover", () => ({ BookmarkPopover: () => null }));
 vi.mock("@/components/theme/ThemeSwitcher", () => ({ ThemeSwitcher: () => null }));
+let latestModalProps: Record<string, unknown> | null = null;
 vi.mock("@/components/events/EventModal", () => ({
-  EventModal: ({ open, event }: { open: boolean; event: EventType | null }) =>
-    open ? React.createElement("div", { "data-testid": "event-modal" }, event?.id) : null,
+  EventModal: (props: { open: boolean; event: EventType | null }) => {
+    latestModalProps = props;
+    return props.open ? React.createElement("div", { "data-testid": "event-modal" }, props.event?.id) : null;
+  },
 }));
 
 const calendars: CalendarType[] = [
@@ -91,38 +98,132 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     }
   });
 
-  it("applies the quick filter (categories OR ticket sales) in Upcoming and calendar views", async () => {
-    const saleCal = { ...calendars[0], id: "cal-sale", name: "sale-ticket" } as CalendarType;
-    const cals = [calendars[0], saleCal];
+  it("category chips narrow Explorer events only; the sales chip toggles sales", async () => {
+    const explorerCal = { ...calendars[0], id: "cal-exp", name: "event-explorer", isDefault: false } as CalendarType;
+    const saleCal = { ...calendars[0], id: "cal-sale", name: "sale-ticket", isDefault: false } as CalendarType;
+    const cals = [calendars[0], explorerCal, saleCal];
     const agenda = [
-      { ...agendaEvent, id: "concert", category: "concert" },
-      { ...agendaEvent, id: "film", category: "film" },
+      { ...agendaEvent, id: "concert", category: "concert", calendarId: "cal-exp", calendarName: "event-explorer" },
+      { ...agendaEvent, id: "film", category: "film", calendarId: "cal-exp", calendarName: "event-explorer" },
+      { ...agendaEvent, id: "personal", category: "film" },
       { ...agendaEvent, id: "sale", category: "concert", calendarId: "cal-sale", calendarName: "sale-ticket", isSale: true },
     ];
-    const quickFilter = { categories: ["concert" as const], sales: false };
+    const quickFilter = { categories: ["concert" as const], hideSales: false };
     const { rerender } = render(
       <CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={cals} quickFilter={quickFilter} />,
     );
-    // Concert alone → only the non-sale concert
-    expect(screen.getByTestId("agenda-mock")).toHaveTextContent("1");
+    // Concert → Explorer concert + personal film + sale (film from Explorer is the only one hidden)
+    expect(screen.getByTestId("agenda-mock")).toHaveTextContent("3");
     rerender(
-      <CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={cals} quickFilter={{ ...quickFilter, sales: true }} />,
+      <CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={cals} quickFilter={{ ...quickFilter, hideSales: true }} />,
     );
     expect(screen.getByTestId("agenda-mock")).toHaveTextContent("2");
   });
 
-  it("applies the quick filter to FullCalendar events", async () => {
+  it("applies the quick filter to FullCalendar Explorer events", async () => {
     localStorage.setItem("calendar.view", "dayGridMonth");
-    const concert = { ...ev("concert", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert" } as EventType;
-    const film = { ...ev("film", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "film" } as EventType;
+    const explorerCal = { ...calendars[0], id: "cal-exp", name: "event-reminders", isDefault: false } as CalendarType;
+    const cals = [calendars[0], explorerCal];
+    const concert = { ...ev("concert", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert", calendarId: "cal-exp", calendar: explorerCal } as EventType;
+    const film = { ...ev("film", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "film", calendarId: "cal-exp", calendar: explorerCal } as EventType;
+    const mine = { ...ev("mine", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert" } as EventType;
     await act(async () => {
       render(
-        <CalendarView initialEvents={[concert, film]} calendars={calendars} quickFilter={{ categories: ["film"], sales: false }} />,
+        <CalendarView initialEvents={[concert, film, mine]} calendars={cals} quickFilter={{ categories: ["film"], hideSales: false }} />,
       );
     });
     await gridMounted();
     const fc = latestFCProps?.events as { id: string }[];
-    expect(fc.map((e) => e.id)).toEqual(["film"]);
+    // Legacy Explorer name still classifies as Explorer; personal events are untouched
+    expect(fc.map((e) => e.id)).toEqual(["film", "mine"]);
+  });
+
+  it("Event Reminder: bookmarked events always show and are marked while on", async () => {
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    const hiddenExplorer = { ...calendars[0], id: "cal-exp", name: "event-explorer", isDefault: false, isVisible: false } as CalendarType;
+    const cals = [calendars[0], hiddenExplorer];
+    const saved = { ...ev("saved", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert", calendarId: "cal-exp", calendar: hiddenExplorer } as EventType;
+    const other = { ...ev("other", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), category: "concert", calendarId: "cal-exp", calendar: hiddenExplorer } as EventType;
+    const bookmarks = [{ id: "saved", title: "saved", startTime: saved.startTime, endTime: saved.endTime, allDay: false, calendarName: "event-explorer", calendarColor: "#000" }];
+    const props = {
+      initialEvents: [saved, other], calendars: cals, bookmarks,
+      quickFilter: { categories: ["film" as const], hideSales: false }, locationFilter: "Japan",
+    };
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<CalendarView {...props} showReminders />); });
+    await gridMounted();
+    let fc = latestFCProps?.events as { id: string; borderColor: string; extendedProps: { isReminder: boolean } }[];
+    // Hidden calendar, non-matching category and location — still shown, flagged as a reminder
+    expect(fc.map((e) => e.id)).toEqual(["saved"]);
+    expect(fc[0].extendedProps.isReminder).toBe(true);
+    expect(fc[0].borderColor).toBe("#f59e0b");
+
+    // Switch off → the bookmark behaves like any event of its (hidden) calendar
+    await act(async () => { view.rerender(<CalendarView {...props} showReminders={false} />); });
+    fc = latestFCProps?.events as typeof fc;
+    expect(fc).toEqual([]);
+  });
+
+  it("Event Reminder: bookmarked agenda rows get the 🔔 prefix", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => [] }));
+    const agenda = [{ ...agendaEvent, id: "a1" }, { ...agendaEvent, id: "a2" }];
+    const bookmarks = [{ id: "a1", title: "Concert", startTime: agendaEvent.start, endTime: agendaEvent.end, allDay: false, calendarName: "My Calendar", calendarColor: "#000" }];
+    await act(async () => {
+      render(<CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={calendars} bookmarks={bookmarks} showReminders />);
+    });
+    expect(screen.getByTestId("agenda-mock")).toHaveTextContent("2");
+    expect(screen.getByTestId("agenda-mock").getAttribute("data-titles")).toBe("🔔 Concert|Concert");
+    vi.unstubAllGlobals();
+  });
+
+  it("Event Reminder: refetches the agenda once when a bookmark from a hidden calendar is missing", async () => {
+    const hiddenExplorer = { ...calendars[0], id: "cal-exp", name: "event-explorer", isDefault: false, isVisible: false } as CalendarType;
+    const cals = [calendars[0], hiddenExplorer];
+    const start = new Date(Date.now() + 86400000).toISOString();
+    const end = new Date(Date.now() + 90000000).toISOString();
+    const saved = { ...ev("saved", start, end), title: "Saved", calendarId: "cal-exp", calendar: hiddenExplorer } as EventType;
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [saved] });
+    vi.stubGlobal("fetch", fetchMock);
+    const bookmarks = [{ id: "saved", title: "Saved", startTime: start, endTime: end, allDay: false, calendarName: "event-explorer", calendarColor: "#000" }];
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<CalendarView initialEvents={[]} initialAgendaEvents={[]} calendars={cals} bookmarks={bookmarks} showReminders />);
+    });
+    await act(async () => {
+      view.rerender(<CalendarView initialEvents={[]} initialAgendaEvents={[]} calendars={cals} bookmarks={[...bookmarks]} showReminders />);
+    });
+    const agendaCalls = fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/events?"));
+    expect(agendaCalls).toHaveLength(1);
+    expect(screen.getByTestId("agenda-mock").getAttribute("data-titles")).toBe("🔔 Saved");
+    vi.unstubAllGlobals();
+  });
+
+  it("hides a period event once a visit for it is loaded (grid and agenda)", async () => {
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    const period = ev("period", "2026-10-20T00:00:00", "2026-11-05T00:00:00");
+    const visit = { ...ev("visit", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), sourceEventId: "period" } as EventType;
+    await act(async () => {
+      render(<CalendarView initialEvents={[period, visit]} calendars={calendars} />);
+    });
+    await gridMounted();
+    expect((latestFCProps?.events as { id: string }[]).map((e) => e.id)).toEqual(["visit"]);
+  });
+
+  it("onVisitCreated inserts the visit so its period disappears immediately", async () => {
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => [] }));
+    const period = ev("period", "2026-10-20T00:00:00", "2026-11-05T00:00:00");
+    await act(async () => {
+      render(<CalendarView initialEvents={[period]} calendars={calendars} openEventId="period" />);
+    });
+    await gridMounted();
+    await screen.findByTestId("event-modal");
+    expect((latestFCProps?.events as { id: string }[]).map((e) => e.id)).toEqual(["period"]);
+    const visit = { ...ev("visit", "2026-10-27T10:00:00", "2026-10-27T12:00:00"), sourceEventId: "period" } as EventType;
+    await act(async () => { (latestModalProps?.onVisitCreated as (v: EventType) => void)(visit); });
+    expect((latestFCProps?.events as { id: string }[]).map((e) => e.id)).toEqual(["visit"]);
+    expect(typeof latestModalProps?.onOpenEvent).toBe("function");
+    vi.unstubAllGlobals();
   });
 
   it("respects a stored view", async () => {

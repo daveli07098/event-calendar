@@ -15,8 +15,8 @@ interface BookmarkPopoverProps {
 }
 
 /**
- * Always-visible 🔖 button in the calendar header — opens a popup listing the
- * user's bookmarked events across ALL calendars. Upcoming events first with
+ * Always-visible "Event Reminders" button in the calendar header — opens a
+ * popup listing the user's bookmarked events across ALL calendars. Upcoming events first with
  * their date; ended ones sink to the bottom, crossed out with an "Ended" badge.
  */
 export function BookmarkPopover({ bookmarks, onSelect }: BookmarkPopoverProps) {
@@ -48,8 +48,8 @@ export function BookmarkPopover({ bookmarks, onSelect }: BookmarkPopoverProps) {
       }}
     >
       <PopoverTrigger
-        aria-label="Bookmarked events"
-        title="Bookmarked events"
+        aria-label="Event Reminders"
+        title="Event Reminders"
         className="relative flex h-9 items-center gap-1.5 rounded-md border border-input bg-muted/30 px-2.5 text-sm text-muted-foreground hover:bg-muted/60 transition-colors cursor-pointer"
       >
         <Bookmark className="size-4" />
@@ -59,7 +59,7 @@ export function BookmarkPopover({ bookmarks, onSelect }: BookmarkPopoverProps) {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 max-h-96 overflow-y-auto p-2">
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider px-2 pt-1 pb-1.5">
-          Bookmarked
+          Event Reminders
         </p>
         {sorted.length === 0 ? (
           <p className="text-xs text-muted-foreground px-2 pb-2">

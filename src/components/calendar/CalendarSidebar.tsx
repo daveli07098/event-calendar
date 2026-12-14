@@ -5,7 +5,7 @@ import { Plus, ChevronLeft, ChevronRight, ChevronDown, Users, Megaphone, X } fro
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { CalendarType } from "@/types";
-import { TICKET_CALENDAR_NAMES } from "@/lib/calendar-names";
+import { TICKET_CALENDAR_NAMES, isExplorerCalendarName, isSaleCalendarName } from "@/lib/calendar-names";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 interface CalendarSidebarProps {
@@ -26,6 +26,19 @@ interface CalendarSidebarProps {
   /** Start of the main calendar's visible period; the mini calendar jumps to
    *  its month whenever it changes (local browsing in between is kept). */
   visibleDate?: Date | null;
+  /** "🔔 Event Reminder" virtual row: bookmarked events always shown + marked */
+  showReminders?: boolean;
+  onShowRemindersChange?: (on: boolean) => void;
+}
+
+/** Fixed colour of the virtual "🔔 Event Reminder" row (and the grid marker). */
+export const REMINDER_COLOR = "#f59e0b";
+
+/** Display label only — the stored names stay as they are (legacy included). */
+export function calendarDisplayName(name: string): string {
+  if (isExplorerCalendarName(name)) return "Event Explorer";
+  if (isSaleCalendarName(name)) return "Ticket sales";
+  return name;
 }
 
 /** Collapsible sidebar section with a chevron header, optional header action,
@@ -147,6 +160,8 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   locationCounts,
   onMiniDateClick,
   visibleDate,
+  showReminders,
+  onShowRemindersChange,
 }: CalendarSidebarProps) {
   // Mount ONE copy: the desktop rail at md+, the drawer (only when open) below.
   // SSR/hydration assumes desktop; phones switch right after hydration.
@@ -351,6 +366,26 @@ export const CalendarSidebar = memo(function CalendarSidebar({
           }
         >
         <div className="flex flex-col gap-1">
+          {/* Virtual row — not a real calendar: the user's bookmarked events */}
+          {onShowRemindersChange && (
+            <div className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent group">
+              <div
+                role="img"
+                aria-label="Event Reminder color"
+                className="size-3 rounded-sm shrink-0"
+                style={{ backgroundColor: REMINDER_COLOR }}
+              />
+              <span className="text-sm flex-1 truncate" title="Your bookmarked events — always shown while on">
+                🔔 Event Reminder
+              </span>
+              <Switch
+                checked={showReminders ?? true}
+                aria-label="Show Event Reminder"
+                onCheckedChange={(checked) => onShowRemindersChange(checked)}
+                className="scale-75"
+              />
+            </div>
+          )}
           {(() => {
             const TICKET_NAMES = TICKET_CALENDAR_NAMES;
             const myCalendars = calendars.filter((c) => !c.memberRole);
@@ -375,7 +410,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                   style={{ backgroundColor: cal.color }}
                 />
                 <span className="text-sm flex-1 truncate">
-                  {cal.name}
+                  {calendarDisplayName(cal.name)}
                   {sharedNames.has(cal.name) && TICKET_NAMES.includes(cal.name) && (
                     <span className="ml-1 text-[10px] text-muted-foreground">(yourself)</span>
                   )}
@@ -419,7 +454,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                     className="size-3 rounded-sm shrink-0"
                     style={{ backgroundColor: cal.color }}
                   />
-                  <span className="text-sm flex-1 truncate">{cal.name}</span>
+                  <span className="text-sm flex-1 truncate">{calendarDisplayName(cal.name)}</span>
                   {/* Site-wide and view-only calendars can't be edited — say so */}
                   {cal.isSiteShared || cal.memberRole === "viewer" ? (
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0">
