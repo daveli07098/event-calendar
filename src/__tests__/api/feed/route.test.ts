@@ -42,6 +42,12 @@ describe("GET /api/feed/[token]", () => {
     ]);
   });
 
+  it("drops period events the user scheduled a visit for on their own visible calendar", async () => {
+    await call("tok");
+    const where = m.eventFind.mock.calls[0][0].where;
+    expect(where.NOT).toEqual({ visits: { some: { calendar: { userId: "u1", isVisible: true } } } });
+  });
+
   it("renders the returned events with alarms", async () => {
     m.eventFind.mockResolvedValue([
       {

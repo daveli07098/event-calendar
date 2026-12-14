@@ -28,7 +28,7 @@ function seed(event: Record<string, unknown>) {
     {
       id: "u1",
       pushSubscriptions: [{ endpoint: "https://fcm.googleapis.com/a", p256dh: "p", auth: "a" }],
-      calendars: [{ id: "c1", name: "Main" }],
+      calendars: [{ id: "c1", name: "Main", events: [] }],
       calendarMemberships: [],
       eventBookmarks: [],
     },
@@ -156,7 +156,7 @@ describe("push dispatch", () => {
         {
           id: "u1",
           pushSubscriptions: sub,
-          calendars: [{ id: "personal", name: "Main" }],
+          calendars: [{ id: "personal", name: "Main", events: [] }],
           calendarMemberships: [
             { calendarId: "sale", calendar: { name: "sale-ticket" } },
             { calendarId: "explorer", calendar: { name: "event-explorer" } },
@@ -221,6 +221,41 @@ describe("push dispatch", () => {
       expect(await (await call(good)).json()).toMatchObject({ reminders: 1 });
       expect(m.logCreate).toHaveBeenCalledTimes(1);
       expect(m.logCreate.mock.calls[0][0].data[0]).toMatchObject({ userId: "u1", eventId: "bookmarked" });
+    });
+
+    it("skips a period event the user scheduled a visit for, but not for other users", async () => {
+      const explorerMember = { calendarId: "explorer", calendar: { name: "event-explorer" } };
+      m.userFind.mockResolvedValue([
+        {
+          id: "u1",
+          pushSubscriptions: sub,
+          calendars: [{ id: "personal", name: "Main", events: [{ sourceEventId: "period" }] }],
+          calendarMemberships: [explorerMember],
+          eventBookmarks: [{ eventId: "period" }, { eventId: "visit" }],
+        },
+        {
+          id: "u2",
+          pushSubscriptions: sub,
+          calendars: [],
+          calendarMemberships: [explorerMember],
+          eventBookmarks: [{ eventId: "period" }],
+        },
+      ]);
+      m.eventFind.mockResolvedValue([
+        row("period", "explorer", "event-explorer"),
+        row("visit", "personal", "Main"),
+      ]);
+      expect(await (await call(good)).json()).toMatchObject({ reminders: 2 });
+      const pushed = m.logCreate.mock.calls.map((c) => `${c[0].data[0].userId}:${c[0].data[0].eventId}`).sort();
+      expect(pushed).toEqual(["u1:visit", "u2:period"]);
+    });
+
+    it("only loads visits whose period overlaps the dispatch window", async () => {
+      m.userFind.mockResolvedValue([]);
+      await call(good);
+      const visits = m.userFind.mock.calls[0][0].select.calendars.select.events;
+      expect(visits.where.sourceEvent.startTime.lt).toEqual(new Date("2026-11-11T02:05:00Z"));
+      expect(visits.where.sourceEvent.endTime.gt).toEqual(new Date("2026-11-08T13:05:00Z"));
     });
 
     it("only fetches bookmarks overlapping the dispatch window", async () => {

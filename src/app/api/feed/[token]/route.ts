@@ -40,6 +40,9 @@ export async function GET(
         { calendar: { name: { notIn: [...EXPLORER_CALENDAR_NAMES] } } },
         { bookmarks: { some: { userId: user.id } } },
       ],
+      // A period event the user scheduled a visit for (visit on their own visible calendar,
+      // so it is in this feed) is represented by the visit; drop the period.
+      NOT: { visits: { some: { calendar: { userId: user.id, isVisible: true } } } },
     },
     include: { calendar: { select: { name: true } } },
     orderBy: { startTime: "asc" },

@@ -40,7 +40,7 @@ async function pool<T>(items: T[], limit: number, worker: (item: T) => Promise<v
 type UserRow = {
   id: string;
   pushSubscriptions: { endpoint: string; p256dh: string; auth: string }[];
-  calendars: { id: string; name: string }[];
+  calendars: { id: string; name: string; events: { sourceEventId: string | null }[] }[];
   calendarMemberships: { calendarId: string; calendar: { name: string } }[];
   eventBookmarks: { eventId: string }[];
 };
@@ -72,7 +72,19 @@ async function handle(req: NextRequest) {
       select: {
         id: true,
         pushSubscriptions: { select: { endpoint: true, p256dh: true, auth: true } },
-        calendars: { where: { isVisible: true }, select: { id: true, name: true } },
+        calendars: {
+          where: { isVisible: true },
+          select: {
+            id: true,
+            name: true,
+            // "Schedule my visit" events whose period overlaps the window: the visit
+            // reminds instead of the period, so the period is skipped for this user.
+            events: {
+              where: { sourceEvent: { startTime: { lt: windowEnd }, endTime: { gt: windowStart } } },
+              select: { sourceEventId: true },
+            },
+          },
+        },
         calendarMemberships: { select: { calendarId: true, calendar: { select: { name: true } } } },
         // Only bookmarks whose event overlaps the dispatch window can be due.
         eventBookmarks: {
@@ -97,6 +109,7 @@ async function handle(req: NextRequest) {
   const bookmarkedEventIds = new Set<string>();
   const userCalendars = new Map<string, Set<string>>();
   const userBookmarks = new Map<string, Set<string>>();
+  const userVisitedPeriods = new Map<string, Set<string>>();
   for (const u of users) {
     const cals = [
       ...u.calendars.map((c) => ({ id: c.id, name: c.name })),
@@ -109,6 +122,10 @@ async function handle(req: NextRequest) {
     const bookmarks = new Set(u.eventBookmarks.map((b) => b.eventId));
     userBookmarks.set(u.id, bookmarks);
     bookmarks.forEach((id) => bookmarkedEventIds.add(id));
+    userVisitedPeriods.set(
+      u.id,
+      new Set(u.calendars.flatMap((c) => c.events.map((e) => e.sourceEventId).filter((id): id is string => !!id))),
+    );
   }
 
   // Shared query: sale/personal calendar events plus any bookmarked event, limited to
@@ -170,8 +187,10 @@ async function handle(req: NextRequest) {
     // An event can sit in several of a user's calendars (owned + membership); dedupe by id.
     const byId = new Map<string, ReminderEvent>();
     const bookmarks = userBookmarks.get(user.id) ?? new Set<string>();
+    const visitedPeriods = userVisitedPeriods.get(user.id) ?? new Set<string>();
     for (const calId of userCalendars.get(user.id) ?? []) {
       for (const e of eventsByCalendar.get(calId) ?? []) {
+        if (visitedPeriods.has(e.id)) continue; // the user's own visit event reminds instead
         if (reminderEligible(e.calendarName, bookmarks.has(e.id))) byId.set(e.id, e);
       }
     }
