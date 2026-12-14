@@ -120,15 +120,21 @@ model Event {
   category       String?  // e.g. "concert", "exhibition", "theatre", "sports", "festival", "anime", "popup", "comedy", "film", "food", "other"
   artist         String?  // main performer/artist/group (e.g. "Bruno Mars") — extracted from ticket pages
   referenceUrl   String?  // additional info/reference URL (e.g. per-station ticketing page) — preferred source for Sync updates
+  // "Schedule my visit": a personal visit event points at the multi-day period event
+  // (exhibition / pop-up) it was scheduled from. Null for ordinary events.
+  sourceEventId  String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   calendar  Calendar        @relation(fields: [calendarId], references: [id], onDelete: Cascade)
   bookmarks EventBookmark[]
   pushReminderLogs PushReminderLog[]
+  sourceEvent Event?  @relation("EventVisits", fields: [sourceEventId], references: [id], onDelete: SetNull)
+  visits      Event[] @relation("EventVisits")
 
   @@index([calendarId])
   @@index([startTime, endTime])
+  @@index([sourceEventId])
 }
 
 // Per-user event bookmarks. A join table (not a flag on Event) because

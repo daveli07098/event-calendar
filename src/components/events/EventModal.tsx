@@ -40,6 +40,7 @@ import { SeatBreakdown } from "@/components/events/SeatBreakdown";
 import { useVenueSeatMaps } from "@/lib/venue-seatmap/use-venue-seatmaps";
 import type { VenueSeatMapConfig } from "@/lib/venue-seatmap/types";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 
 // Lazy-loaded: the SVG bowl and the per-venue geometry tables are only needed
 // once someone actually enters a seat, and that table grows with every venue
@@ -88,6 +89,29 @@ interface EventModalProps {
   bookmarked?: boolean;
   /** Toggle the bookmark; should reject on failure so the UI can revert */
   onBookmarkToggle?: (eventId: string, bookmarked: boolean) => Promise<void>;
+  /** Called after "Schedule my visit" creates the personal visit event, so the parent can insert it */
+  onVisitCreated?: (visit: EventType) => void;
+  /** Open another event (period ↔ visit links). Falls back to onEventSelect, then the /calendar deep link. */
+  onOpenEvent?: (eventId: string) => void;
+}
+
+const VISIT_DEFAULT_MINUTES = 120;
+
+/** "HH:MM" + minutes, wrapped to a 24h clock (the caller rolls the date when end <= start). */
+function addMinutesToTime(time: string, minutes: number): string {
+  const [h, m] = time.split(":").map(Number);
+  const total = (((h * 60 + m + minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function formatVisitTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function EventModal({
@@ -106,7 +130,10 @@ export function EventModal({
   readOnly = false,
   bookmarked = false,
   onBookmarkToggle,
+  onVisitCreated,
+  onOpenEvent,
 }: EventModalProps) {
+  const router = useRouter();
   // Form fields, initialization, all-day time-of-day memory, and the
   // unsaved-changes dirty baseline all live in useEventFormState — see that
   // hook for why initialization only runs on a genuine open/event transition.
@@ -272,6 +299,121 @@ export function EventModal({
       .then((data) => setRelatedEvents(data))
       .catch(() => setRelatedEvents([]));
   }, [event]);
+
+  // ── Schedule my visit ──────────────────────────────────────────────────
+  // A multi-day period (exhibition / pop-up) the user can read can be turned
+  // into a personal visit event; the visit links back via sourceEventId.
+  const periodSpan = (() => {
+    if (!event || event.sourceEventId) return null;
+    const span = eventDaySpan(
+      { start: event.startTime, end: event.endTime, allDay: event.allDay, title: event.title, location: event.location },
+      userTimezone,
+    );
+    return span.multiDay ? span : null;
+  })();
+  // undefined = not loaded yet, null = no visit
+  const [myVisit, setMyVisit] = useState<EventType | null | undefined>(undefined);
+  const [visitFormOpen, setVisitFormOpen] = useState(false);
+  const [visitDate, setVisitDate] = useState("");
+  const [visitStart, setVisitStart] = useState("10:00");
+  const [visitEnd, setVisitEnd] = useState(addMinutesToTime("10:00", VISIT_DEFAULT_MINUTES));
+  const [visitBusy, setVisitBusy] = useState(false);
+  const [visitError, setVisitError] = useState<string | null>(null);
+  const [sourceEvent, setSourceEvent] = useState<EventType | null>(null);
+
+  const periodId = periodSpan && event ? event.id : null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset visit UI when a different event opens
+    setVisitFormOpen(false);
+    setVisitError(null);
+    setMyVisit(undefined);
+    if (!open || !periodId) return;
+    let cancelled = false;
+    fetch(`/api/events/${periodId}/visit`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (!cancelled) setMyVisit(data && data.id ? data : null); })
+      .catch(() => { if (!cancelled) setMyVisit(null); });
+    return () => { cancelled = true; };
+  }, [open, periodId]);
+
+  const sourceEventId = event?.sourceEventId ?? null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the "Part of" link when the open event changes
+    setSourceEvent(null);
+    if (!open || !sourceEventId) return;
+    let cancelled = false;
+    fetch(`/api/events/${sourceEventId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (!cancelled && data?.id) setSourceEvent(data); })
+      .catch(() => null);
+    return () => { cancelled = true; };
+  }, [open, sourceEventId]);
+
+  const sourceSpan = sourceEvent
+    ? eventDaySpan(
+        { start: sourceEvent.startTime, end: sourceEvent.endTime, allDay: sourceEvent.allDay, title: sourceEvent.title, location: sourceEvent.location },
+        userTimezone,
+      )
+    : null;
+
+  const openOtherEvent = (id: string, startIso: string) => {
+    onOpenChange(false);
+    if (onOpenEvent) onOpenEvent(id);
+    else if (onEventSelect) onEventSelect(id, startIso);
+    else router.push(`/calendar?date=${dayKey(new Date(startIso), userTimezone)}&event=${id}`);
+  };
+
+  const openVisitForm = () => {
+    if (!periodSpan) return;
+    const today = dayKey(new Date(), userTimezone);
+    const initial = today < periodSpan.firstDay ? periodSpan.firstDay : today > periodSpan.lastDay ? periodSpan.lastDay : today;
+    setVisitDate(initial);
+    setVisitStart("10:00");
+    setVisitEnd(addMinutesToTime("10:00", VISIT_DEFAULT_MINUTES));
+    setVisitError(null);
+    setVisitFormOpen(true);
+  };
+
+  const handleVisitStartChange = (value: string) => {
+    setVisitStart(value);
+    if (value) setVisitEnd(addMinutesToTime(value, VISIT_DEFAULT_MINUTES));
+  };
+
+  const handleScheduleVisit = async () => {
+    if (!event || !visitDate || !visitStart || !visitEnd || visitBusy) return;
+    // Device wall-clock date/time — same convention as the datetime-local inputs.
+    const start = new Date(`${visitDate}T${visitStart}`);
+    const end = new Date(`${visitDate}T${visitEnd}`);
+    // An end at/before the start means the visit runs past midnight.
+    if (end.getTime() <= start.getTime()) end.setDate(end.getDate() + 1);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      setVisitError("Pick a valid date and time.");
+      return;
+    }
+    setVisitBusy(true);
+    setVisitError(null);
+    try {
+      const res = await fetch(`/api/events/${event.id}/visit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start: start.toISOString(), end: end.toISOString(), timeZone: userTimezone }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data?.visit) {
+        setMyVisit(data.visit);
+        setVisitFormOpen(false);
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error ?? "Could not schedule the visit");
+      setMyVisit(data);
+      setVisitFormOpen(false);
+      onVisitCreated?.(data);
+    } catch (e) {
+      setVisitError(e instanceof Error ? e.message : "Could not schedule the visit");
+    } finally {
+      setVisitBusy(false);
+    }
+  };
 
   // Bookmark toggle — allowed even on read-only calendars (per-user, doesn't edit the event)
   const handleBookmarkToggle = async () => {
@@ -519,6 +661,98 @@ export function EventModal({
           </p>
         )}
         <form id="event-modal-form" onSubmit={readOnly ? (e) => e.preventDefault() : handleSubmit} className="flex flex-col gap-4 overflow-y-auto min-h-0 pr-1 pb-1">
+          {/* Visit ↔ period links — outside the read-only dimming: period events
+              usually live on the read-only Explorer calendar */}
+          {event && sourceEventId && (
+            <div className="flex flex-col gap-2 rounded-md border border-border/50 bg-muted/40 px-2.5 py-2 text-sm" data-testid="visit-part-of">
+              <p>
+                <span className="text-muted-foreground">Part of: </span>
+                <span className="font-medium">{sourceEvent?.title ?? "a multi-day event"}</span>
+                {sourceSpan && (
+                  <span className="text-muted-foreground"> · {formatDaySpanLabel(sourceSpan, dayKey(new Date(), userTimezone)).range}</span>
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-10 sm:h-8 self-start"
+                onClick={() => openOtherEvent(sourceEventId, sourceEvent?.startTime ?? event.startTime)}
+              >
+                Open event <ArrowRight className="size-3.5" />
+              </Button>
+            </div>
+          )}
+          {event && periodSpan && myVisit && (
+            <div className="flex flex-col gap-2 rounded-md border border-border/50 bg-muted/40 px-2.5 py-2 text-sm" data-testid="visit-scheduled">
+              <p>
+                <span className="text-muted-foreground">Your visit: </span>
+                <span className="font-medium">{formatVisitTime(myVisit.startTime)}</span>
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-10 sm:h-8 self-start"
+                onClick={() => openOtherEvent(myVisit.id, myVisit.startTime)}
+              >
+                Open my visit <ArrowRight className="size-3.5" />
+              </Button>
+            </div>
+          )}
+          {event && periodSpan && myVisit === null && !visitFormOpen && (
+            <Button type="button" variant="outline" className="h-10 self-start" onClick={openVisitForm}>
+              🎟 Schedule my visit
+            </Button>
+          )}
+          {event && periodSpan && myVisit === null && visitFormOpen && (
+            <div className="flex flex-col gap-3 rounded-md border border-border/50 bg-muted/40 px-2.5 py-2.5" data-testid="visit-form">
+              <p className="text-sm font-medium">Schedule my visit</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="visit-date">Date</Label>
+                  <Input
+                    id="visit-date"
+                    type="date"
+                    className="h-10"
+                    min={periodSpan.firstDay}
+                    max={periodSpan.lastDay}
+                    value={visitDate}
+                    onChange={(e) => setVisitDate(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="visit-start">Start</Label>
+                  <Input
+                    id="visit-start"
+                    type="time"
+                    className="h-10"
+                    value={visitStart}
+                    onChange={(e) => handleVisitStartChange(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="visit-end">End</Label>
+                  <Input
+                    id="visit-end"
+                    type="time"
+                    className="h-10"
+                    value={visitEnd}
+                    onChange={(e) => setVisitEnd(e.target.value)}
+                  />
+                </div>
+              </div>
+              {visitError && <p className="text-xs text-destructive">{visitError}</p>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Button type="button" className="h-10" onClick={handleScheduleVisit} disabled={visitBusy || !visitDate}>
+                  {visitBusy ? "Scheduling…" : "Confirm visit"}
+                </Button>
+                <Button type="button" variant="outline" className="h-10" onClick={() => setVisitFormOpen(false)} disabled={visitBusy}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
           {/* Dimming overlay for read-only — wraps all fields */}
           <div className={readOnly ? "opacity-60 pointer-events-none select-none flex flex-col gap-4" : "contents"}>
           <div className="flex flex-col gap-2">

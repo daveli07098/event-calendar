@@ -103,6 +103,7 @@ export function mockEvent(overrides: Record<string, unknown> = {}) {
     category: null as string | null,
     artist: null as string | null,
     referenceUrl: null as string | null,
+    sourceEventId: null as string | null,
     createdAt: new Date("2025-01-01T00:00:00.000Z"),
     updatedAt: new Date("2025-01-01T00:00:00.000Z"),
     ...overrides,

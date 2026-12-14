@@ -87,6 +87,8 @@ export interface EventType {
   artist?: string | null;
   /** Additional info / reference URL (e.g. per-station ticketing page) — preferred source for Sync */
   referenceUrl?: string | null;
+  /** Set on a personal "visit" event: id of the multi-day period event it was scheduled from */
+  sourceEventId?: string | null;
   createdAt: string;
   updatedAt: string;
   calendar?: CalendarType;
