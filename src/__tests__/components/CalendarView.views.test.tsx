@@ -60,6 +60,9 @@ async function fireDatesSet(type: string, start: string, end: string, currentSta
   });
 }
 
+/** The grid (FullCalendar) is a next/dynamic chunk — wait for it to mount. */
+const gridMounted = () => screen.findByTestId("fullcalendar-mock", {}, { timeout: 5000 });
+
 function stubMatchMedia(matches: boolean) {
   window.matchMedia = vi.fn().mockReturnValue({
     matches, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -117,6 +120,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
         <CalendarView initialEvents={[concert, film]} calendars={calendars} quickFilter={{ categories: ["film"], sales: false }} />,
       );
     });
+    await gridMounted();
     const fc = latestFCProps?.events as { id: string }[];
     expect(fc.map((e) => e.id)).toEqual(["film"]);
   });
@@ -124,6 +128,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
   it("respects a stored view", async () => {
     localStorage.setItem("calendar.view", "timeGridWeek");
     await act(async () => { render(<CalendarView initialEvents={[]} calendars={calendars} />); });
+    await gridMounted();
     expect(screen.queryByTestId("agenda-mock")).toBeNull();
     expect(latestFCProps?.initialView).toBe("timeGridWeek");
   });
@@ -133,6 +138,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     const group = screen.getByRole("group", { name: "Calendar view" });
     expect(within(group).getByRole("button", { name: "Upcoming" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(within(group).getByRole("button", { name: "Month" }));
+    await gridMounted();
     expect(latestFCProps?.initialView).toBe("dayGridMonth");
     expect(localStorage.getItem("calendar.view")).toBe("dayGridMonth");
     expect(within(group).getByRole("button", { name: "Month" })).toHaveAttribute("aria-pressed", "true");
@@ -141,6 +147,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
   it("deep link ?date= starts in a calendar view on that date", async () => {
     window.history.replaceState(null, "", "/calendar?event=e1&date=2026-12-24");
     await act(async () => { render(<CalendarView initialEvents={[]} calendars={calendars} />); });
+    await gridMounted();
     expect(screen.queryByTestId("agenda-mock")).toBeNull();
     expect(latestFCProps?.initialView).toBe("dayGridMonth");
     expect(latestFCProps?.initialDate).toBe("2026-12-24");
@@ -153,6 +160,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[]} calendars={calendars} onVisibleDateChange={onVisibleDateChange} />);
     });
+    await gridMounted();
     expect(latestFCProps?.initialDate).toBe("2026-12-01");
     await act(async () => { await fireDatesSet("dayGridMonth", "2026-11-29", "2027-01-10", "2026-12-01"); });
     expect(latestFCProps?.initialDate).toBeUndefined();
@@ -167,7 +175,7 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[e1]} calendars={calendars} openEventId="e1" />);
     });
-    expect(screen.getByTestId("event-modal").textContent).toBe("e1");
+    expect((await screen.findByTestId("event-modal")).textContent).toBe("e1");
   });
 });
 
@@ -187,8 +195,17 @@ describe("CalendarView — agenda refresh", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[]} initialAgendaEvents={[agendaEvent]} calendars={calendars} />);
     });
+    // Refetches are throttled to one per minute: a second flip right away is
+    // skipped, one after the window refetches.
+    const nowSpy = vi.spyOn(Date, "now");
+    const t0 = Date.now();
+    nowSpy.mockReturnValue(t0);
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    nowSpy.mockReturnValue(t0 + 61_000);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    nowSpy.mockRestore();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const reply = (events: EventType[]) => ({ ok: true, json: async () => events });
     const e = (id: string) => ev(id, "2026-10-27T10:00:00.000Z", "2026-10-27T11:00:00.000Z");
@@ -217,6 +234,7 @@ describe("CalendarView — list view collapses multi-day events", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[run, short]} calendars={calendars} />);
     });
+    await gridMounted();
     await act(async () => { await fireDatesSet("listWeek", "2026-10-25", "2026-11-01"); });
     const fc = latestFCProps?.events as { id: string; start: string; end: string; allDay: boolean; extendedProps: { untilDate?: string } }[];
     const byId = Object.fromEntries(fc.map((e) => [e.id, e]));
@@ -234,6 +252,7 @@ describe("CalendarView — list view collapses multi-day events", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[oneDay, twoDay]} calendars={calendars} />);
     });
+    await gridMounted();
     await act(async () => { await fireDatesSet("listWeek", "2026-10-25", "2026-11-01"); });
     const fc = latestFCProps?.events as { id: string; extendedProps: { untilDate?: string } }[];
     const byId = Object.fromEntries(fc.map((e) => [e.id, e]));
@@ -259,6 +278,7 @@ describe("CalendarView — long event styling and ordering", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[short, long]} calendars={calendars} />);
     });
+    await gridMounted();
     const fc = latestFCProps?.events as { id: string; extendedProps: { isLong: boolean; rank: number } }[];
     const byId = Object.fromEntries(fc.map((e) => [e.id, e.extendedProps]));
     expect(byId.short).toMatchObject({ isLong: false, rank: 0 });

@@ -1,12 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import FullCalendar from "@fullcalendar/react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
+import type FullCalendar from "@fullcalendar/react";
 import type { CalendarApi } from "@fullcalendar/core";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import timeGridPlugin from "@fullcalendar/timegrid";
-import interactionPlugin from "@fullcalendar/interaction";
-import listPlugin from "@fullcalendar/list";
 import type {
   DateSelectArg,
   EventClickArg,
@@ -23,9 +20,7 @@ import { Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import type { CalendarType, EventType, EventFormData, BookmarkedEvent } from "@/types";
 import { CATEGORY_EMOJI } from "@/types";
-import { EventModal } from "@/components/events/EventModal";
 import { detectLocationTag } from "@/lib/location-tags";
-import { DayDetailPanel } from "@/components/calendar/DayDetailPanel";
 import { BookmarkPopover } from "@/components/calendar/BookmarkPopover";
 import { EventReminder } from "@/components/calendar/EventReminder";
 import { useTheme } from "@/context/ThemeContext";
@@ -33,7 +28,7 @@ import { parseGroupMatch, parseKnockoutMatch } from "@/lib/worldcup";
 import { getTeamFlag } from "@/lib/team-flags";
 import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
-import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongEvent, type AgendaEvent } from "@/lib/agenda";
+import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongSpan, type AgendaEvent } from "@/lib/agenda";
 import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 import { isSaleEvent, matchesQuickFilter, type QuickFilterState } from "@/components/calendar/QuickFilterBar";
 
@@ -49,6 +44,61 @@ const VIEW_TABS: { view: CalendarViewName; label: string }[] = [
 ];
 const isViewName = (v: unknown): v is CalendarViewName =>
   VIEW_TABS.some((t) => t.view === v);
+
+// Heavy pieces load as their own chunks: FullCalendar (+4 plugins) is only
+// needed for the grid views, EventModal only once an event is opened, the day
+// panel only after a date is picked. The import() calls stay literal inside
+// dynamic() (Next matches them for preloading); prefetchChunks repeats them.
+const CalendarGrid = dynamic(() => import("@/components/calendar/CalendarGrid"), {
+  ssr: false,
+  loading: () => <div className="h-full w-full animate-pulse rounded-md bg-muted/30" aria-busy="true" />,
+});
+const EventModal = dynamic(
+  () => import("@/components/events/EventModal").then((m) => m.EventModal),
+  { ssr: false },
+);
+const DayDetailPanel = dynamic(
+  () => import("@/components/calendar/DayDetailPanel").then((m) => m.DayDetailPanel),
+  { ssr: false },
+);
+
+// Static FullCalendar config — module constants so FC sees stable references.
+const HEADER_TOOLBAR_MOBILE = { left: "menu prev,next", center: "title", right: "search today" };
+const HEADER_TOOLBAR_DESKTOP = { left: "prev,next today", center: "title", right: "" };
+const VIEWS_MOBILE = {
+  // Short list-week title on phones ("Oct 26 – Nov 1") so the toolbar stays one row
+  listWeek: { titleFormat: { month: "short", day: "numeric" } as const },
+  // A full week is unreadable on a phone: the Week tab shows 3 days there
+  timeGridWeek: { type: "timeGrid", duration: { days: 3 } },
+};
+const EVENT_ORDER = "rank,start,-duration,allDay,title";
+const DEFAULT_COLOR = "#4285f4";
+/** Skip a tab-visible agenda refetch when the last one started this recently. */
+const VISIBLE_REFETCH_MIN_MS = 60_000;
+
+/** Local (browser time zone) YYYY-MM-DD — same as toLocaleDateString("en-CA"), minus Intl. */
+function localDayKey(d: Date): string {
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  return `${d.getFullYear()}-${m < 10 ? "0" : ""}${m}-${day < 10 ? "0" : ""}${day}`;
+}
+
+/** Warm the lazy chunks so the first Month switch / event open / day tap is instant. */
+function prefetchChunks() {
+  void import("@/components/calendar/CalendarGrid");
+  void import("@/components/events/EventModal");
+  void import("@/components/calendar/DayDetailPanel");
+}
+
+/** Run `fn` when the browser is idle (setTimeout fallback); returns a canceller. */
+function onIdle(fn: () => void): () => void {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(fn, { timeout: 4000 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(fn, 1500);
+  return () => window.clearTimeout(id);
+}
 
 const AGENDA_PAST_DAYS = 1;
 const AGENDA_FUTURE_DAYS = AGENDA_DAYS;
@@ -97,6 +147,13 @@ function worldCupMatchTeams(
     return f ? `${f} ${t}` : t;
   };
   return { home: flag(m.home), away: flag(m.away), kickoff: m.kickoff };
+}
+
+/** Derive a short region label from a location string for badge display. */
+function regionLabel(location: string | null | undefined): string | null {
+  if (!location) return null;
+  if (location.includes("香港") || location.toLowerCase().includes("hong kong")) return "HK";
+  return null;
 }
 
 /** True when the ISO timestamp falls on the local calendar's "today". */
@@ -166,7 +223,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   const [events, setEvents] = useState<EventType[]>(initialEvents);
   const [agendaEvents, setAgendaEvents] = useState<AgendaEvent[]>(initialAgendaEvents ?? []);
   // Always starts as "upcoming" (SSR-safe); the stored / deep-link view is
-  // resolved after mount, and the body renders nothing until then.
+  // resolved in a layout effect after hydration (before the first client
+  // paint), and the body renders nothing until then. Reading localStorage in a
+  // lazy initializer instead would mismatch the server HTML.
   const [view, setView] = useState<CalendarViewName>("upcoming");
   const [viewReady, setViewReady] = useState(false);
   // Only read by FullCalendar at construction; cleared after the first datesSet
@@ -178,6 +237,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   const skipPersistViewRef = useRef(false);
   // Local YYYY-MM-DD start of FullCalendar's visible range (list rows collapse onto it)
   const [rangeStartLocal, setRangeStartLocal] = useState<string | null>(null);
+  // Read by the event-click handler without re-creating it on every navigation
+  const rangeStartLocalRef = useRef<string | null>(null);
+  useEffect(() => { rangeStartLocalRef.current = rangeStartLocal; }, [rangeStartLocal]);
   const timeZone = useMemo(() => browserTimeZone(), []);
   const calendarRef = useRef<FullCalendar>(null);
   const [isMobile, setIsMobile] = useState(false);
@@ -193,13 +255,17 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       if (api) {
         api.gotoDate(date);
       } else {
-        setInitialDate(date.toLocaleDateString("en-CA"));
-        setView("dayGridMonth");
+        setInitialDate(localDayKey(date));
+        // Grid view whose chunk is still loading keeps its view; Upcoming jumps to Month
+        setView((v) => (v === "upcoming" ? "dayGridMonth" : v));
       }
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
+  // Layout effects (here and below): the breakpoint and starting view are
+  // settled before the first client paint, so FullCalendar is constructed once
+  // with the right options and there's no blank/flash frame.
+  useLayoutEffect(() => {
     const mq = window.matchMedia("(max-width: 767px)");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- matchMedia only exists after mount
     setIsMobile(mq.matches);
@@ -211,7 +277,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   // Resolve the starting view after mount: a deep link (?date= / ?event=) wins
   // so the target is visible; otherwise the last chosen view; otherwise the
   // Upcoming agenda (desktop and mobile alike).
-  useEffect(() => {
+  useLayoutEffect(() => {
     let stored: CalendarViewName = "upcoming";
     try {
       const raw = localStorage.getItem(VIEW_STORAGE_KEY);
@@ -253,8 +319,11 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   // result, so concurrent refreshes can't land out of order. Local agenda
   // edits (delete) bump it too, so an in-flight refresh can't resurrect a row.
   const agendaSeqRef = useRef(0);
+  // When the last agenda refresh started — throttles the tab-visible refetch only.
+  const lastAgendaFetchRef = useRef(0);
   const refreshAgenda = useCallback(async () => {
     const seq = ++agendaSeqRef.current;
+    lastAgendaFetchRef.current = Date.now();
     try {
       const now = Date.now();
       const params = new URLSearchParams({
@@ -270,10 +339,13 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   }, []);
 
   // Coming back to the tab (phone unlock, tab switch) refetches the agenda so
-  // it reflects changes made elsewhere.
+  // it reflects changes made elsewhere. Throttled: rapid tab flips within a
+  // minute reuse the agenda just fetched (mutations still refresh immediately).
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refreshAgenda();
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastAgendaFetchRef.current < VISIBLE_REFETCH_MIN_MS) return;
+      void refreshAgenda();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -295,6 +367,26 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   useEffect(() => { searchOpenRef.current = onSearchOpen; }, [onSearchOpen]);
   const mobileMenuRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => { mobileMenuRef.current = onMobileMenuOpen; }, [onMobileMenuOpen]);
+  // Latest parent callbacks behind refs, so the handlers handed to FullCalendar
+  // and the day panel stay referentially stable even if the parent re-creates them.
+  const onEventOpenRef = useRef(onEventOpen);
+  useEffect(() => { onEventOpenRef.current = onEventOpen; }, [onEventOpen]);
+  const onVisibleDateChangeRef = useRef(onVisibleDateChange);
+  useEffect(() => { onVisibleDateChangeRef.current = onVisibleDateChange; }, [onVisibleDateChange]);
+  const onBookmarkToggleRef = useRef(onBookmarkToggle);
+  useEffect(() => { onBookmarkToggleRef.current = onBookmarkToggle; }, [onBookmarkToggle]);
+  const eventsRef = useRef(events);
+  useEffect(() => { eventsRef.current = events; }, [events]);
+
+  // Mount EventModal only once it has been opened (then keep it mounted so the
+  // close animation runs). Adjusting state while rendering is React's
+  // documented pattern for state derived from other state.
+  const [modalMounted, setModalMounted] = useState(false);
+  if (modalOpen && !modalMounted) setModalMounted(true);
+
+  // After first paint, warm the grid / modal / day-panel chunks while the
+  // browser is idle so switching to Month or opening an event doesn't wait on the network.
+  useEffect(() => onIdle(prefetchChunks), []);
 
   // Helper to navigate the calendar to a date and open the event modal
   const openEventById = useCallback((e: EventType) => {
@@ -305,18 +397,18 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     // (once mounted, gotoDate above already moved it and initialDate stays cleared)
     if (deepLinkRef.current) {
       deepLinkRef.current = false;
-      if (!api) setInitialDate((prev) => prev ?? new Date(e.startTime).toLocaleDateString("en-CA"));
+      if (!api) setInitialDate((prev) => prev ?? localDayKey(new Date(e.startTime)));
     }
     setSelectedRange(null);
     setSelectedEvent(e);
     setModalOpen(true);
-    onEventOpen?.(e.id, e.startTime);
-  }, [onEventOpen]);
+    onEventOpenRef.current?.(e.id, e.startTime);
+  }, []);
 
   // Open event modal when triggered from external source (e.g. search dialog)
   // Falls back to a direct API fetch when the event is outside the current view.
-  const openById = (id: string, done?: () => void) => {
-    const local = events.find((ev) => ev.id === id);
+  const openById = useCallback((id: string, done?: () => void) => {
+    const local = eventsRef.current.find((ev) => ev.id === id);
     if (local) {
       openEventById(local);
       done?.();
@@ -327,45 +419,46 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         .catch(() => null)
         .finally(() => done?.());
     }
-  };
+  }, [openEventById]);
 
   useEffect(() => {
     if (!openEventId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- external trigger opens the modal
+    // External trigger (e.g. search dialog) opens the modal
     openById(openEventId, onOpenEventHandled);
   }, [openEventId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const calendarById = useMemo(() => new Map(calendars.map((c) => [c.id, c])), [calendars]);
+
   // Returns true if the user can write to the given calendar
-  const calendarIsWritable = (calId: string) => {
-    const cal = calendars.find((c) => c.id === calId);
+  const calendarIsWritable = useCallback((calId: string) => {
+    const cal = calendarById.get(calId);
     if (!cal) return false;
     // Owner (no memberRole) or collaborative editor
     return !cal.memberRole || cal.memberRole === "editor";
-  };
+  }, [calendarById]);
 
   const selectedEventReadOnly =
     selectedEvent ? !calendarIsWritable(selectedEvent.calendarId) : false;
 
-  const visibleCalendarIds = calendars
-    .filter((c) => c.isVisible)
-    .map((c) => c.id);
-
-  // Calendar name per id — quick filter needs it to tell ticket sales apart.
-  const calendarNameById = new Map(calendars.map((c) => [c.id, c.name]));
+  const visibleCalendarIds = useMemo(
+    () => new Set(calendars.filter((c) => c.isVisible).map((c) => c.id)),
+    [calendars],
+  );
 
   // One predicate for FullCalendar events and the Upcoming agenda
-  const passesFilters = (e: {
+  const passesFilters = useCallback((e: {
     calendarId: string;
     title: string;
     category?: string | null;
     location?: string | null;
   }) => {
-    if (!visibleCalendarIds.includes(e.calendarId)) return false;
+    if (!visibleCalendarIds.has(e.calendarId)) return false;
     if (
       quickFilter &&
       !matchesQuickFilter(quickFilter, {
         category: e.category,
-        isSale: isSaleEvent(calendarNameById.get(e.calendarId), e.category),
+        // Calendar name per id — quick filter needs it to tell ticket sales apart.
+        isSale: isSaleEvent(calendarById.get(e.calendarId)?.name, e.category),
       })
     ) return false;
     if (locationFilter) {
@@ -378,34 +471,60 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       if (!matchesTag && !loc.toLowerCase().includes(locationFilter.toLowerCase())) return false;
     }
     return true;
-  };
+  }, [visibleCalendarIds, calendarById, quickFilter, locationFilter]);
 
-  const filteredEvents = events.filter(passesFilters);
-  const filteredAgendaEvents = agendaEvents.filter(passesFilters);
+  const filteredEvents = useMemo(() => events.filter(passesFilters), [events, passesFilters]);
+  const filteredAgendaEvents = useMemo(() => agendaEvents.filter(passesFilters), [agendaEvents, passesFilters]);
 
-  const fcEvents = filteredEvents.map((event) => {
-    // Multi-day timed events (e.g. popup stores, multi-week runs) are displayed as
-    // all-day spanning banners so they visually cover the full date range.
-    // Day keys come from eventDaySpan: short timed events use local (browser)
-    // dates, so events crossing UTC midnight on the same local day (e.g. a
-    // 2-hour sports match at 22:00 UTC = 06:00 HKT) are NOT misdetected as
-    // multi-day; runs of 24h+ count days in the venue's zone, so an exhibition
-    // opening 00:00 Tokyo time starts on that date, not 23:00 HKT the day before.
-    const span = eventDaySpan(
-      { start: event.startTime, end: event.endTime, allDay: event.allDay, title: event.title, location: event.location },
-      timeZone,
-    );
-    const isMultiDayTimed = !event.allDay && span.lastDay > span.firstDay;
+  // Only the FullCalendar grid consumes the display data below; the Upcoming
+  // agenda doesn't, so skip that per-event work there.
+  const gridActive = view !== "upcoming";
+
+  // Per-event display data that doesn't depend on filters or the view —
+  // computed once per fetched event list, not on every render / filter tap.
+  const eventDisplayData = useMemo(() => {
+    const byEvent = new Map<EventType, {
+      span: ReturnType<typeof eventDaySpan>;
+      isMultiDayTimed: boolean;
+      isLong: boolean;
+      color: string;
+    }>();
+    if (!gridActive) return byEvent;
+    for (const event of events) {
+      // Multi-day timed events (e.g. popup stores, multi-week runs) are displayed as
+      // all-day spanning banners so they visually cover the full date range.
+      // Day keys come from eventDaySpan: short timed events use local (browser)
+      // dates, so events crossing UTC midnight on the same local day (e.g. a
+      // 2-hour sports match at 22:00 UTC = 06:00 HKT) are NOT misdetected as
+      // multi-day; runs of 24h+ count days in the venue's zone, so an exhibition
+      // opening 00:00 Tokyo time starts on that date, not 23:00 HKT the day before.
+      const span = eventDaySpan(
+        { start: event.startTime, end: event.endTime, allDay: event.allDay, title: event.title, location: event.location },
+        timeZone,
+      );
+      const isMultiDayTimed = !event.allDay && span.lastDay > span.firstDay;
+
+      // Ordering rank: everything short (sales included) in plain time order,
+      // long (>=3 day) runs pushed below. Sales stay prominent via the Upcoming
+      // view's Sales strip.
+      const isSale = event.calendar?.name === SALE_TICKET_CALENDAR_NAME;
+      const isLong = !isSale && isLongSpan({ start: event.startTime, end: event.endTime, allDay: event.allDay }, timeZone);
+
+      byEvent.set(event, { span, isMultiDayTimed, isLong, color: event.calendar?.color || DEFAULT_COLOR });
+    }
+    return byEvent;
+  }, [events, timeZone, gridActive]);
+
+  // Only the list view reads the range start (to collapse multi-day rows), so
+  // month/week navigation doesn't rebuild the event list a second time.
+  const isListView = view === "listWeek";
+  const listRangeStart = isListView ? rangeStartLocal : null;
+
+  const fcEvents = useMemo(() => (gridActive ? filteredEvents : []).map((event) => {
+    const { span, isMultiDayTimed, isLong, color } = eventDisplayData.get(event)!;
     // FullCalendar all-day end is exclusive → day after the inclusive last day
     const fcEnd = isMultiDayTimed ? addDaysToKey(span.lastDay, 1) : event.endTime;
 
-    // Ordering rank: everything short (sales included) in plain time order,
-    // long (>=3 day) runs pushed below. Sales stay prominent via the Upcoming
-    // view's Sales strip.
-    const isSale = event.calendar?.name === SALE_TICKET_CALENDAR_NAME;
-    const isLong = !isSale && isLongEvent(eventToAgenda(event, calendars), timeZone);
-
-    const color = event.calendar?.color || "#4285f4";
     const base = {
       id: event.id,
       title: event.title,
@@ -416,13 +535,13 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     // List view: FullCalendar repeats a multi-day event under every day it
     // covers. Collapse it to one all-day row on its first visible day and
     // carry the (inclusive) last day so the row can say "until <date>".
-    if (view === "listWeek") {
+    if (isListView) {
       // All-day rows are stored at UTC midnight with an exclusive end; the
       // span reads them through storedDateKey (browser-local end-1ms is a day late).
       const firstDay = span.firstDay;
       const lastDayLocal = span.lastDay;
       if (lastDayLocal > firstDay) {
-        const rowDay = rangeStartLocal && rangeStartLocal > firstDay ? rangeStartLocal : firstDay;
+        const rowDay = listRangeStart && listRangeStart > firstDay ? listRangeStart : firstDay;
         const rowEnd = addDaysToKey(rowDay, 1);
         return {
           ...base,
@@ -451,9 +570,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         lastDay: span.lastDay,
       },
     };
-  });
+  }), [gridActive, filteredEvents, eventDisplayData, isListView, listRangeStart]);
 
-  const handleDateSelect = (selectInfo: DateSelectArg) => {
+  const handleDateSelect = useCallback((selectInfo: DateSelectArg) => {
     // Single all-day click in month view — let dateClick / day panel handle it
     const duration = selectInfo.end.getTime() - selectInfo.start.getTime();
     if (selectInfo.allDay && duration <= 24 * 60 * 60 * 1000) {
@@ -468,30 +587,30 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     });
     setModalOpen(true);
     selectInfo.view.calendar.unselect();
-  };
+  }, []);
 
   // Show the day detail panel when user clicks a date in month view
-  const handleDateClick = (clickInfo: DateClickArg) => {
+  const handleDateClick = useCallback((clickInfo: DateClickArg) => {
     if (clickInfo.view.type === "dayGridMonth") {
       setDayPanelDate(clickInfo.dateStr.slice(0, 10));
     }
-  };
+  }, []);
 
   // "+N more" link → open the day detail panel instead of FC's default popover
-  const handleMoreLinkClick = (arg: MoreLinkArg) => {
-    const dateStr = arg.date.toLocaleDateString("en-CA"); // "YYYY-MM-DD" in local timezone
+  const handleMoreLinkClick = useCallback((arg: MoreLinkArg) => {
+    const dateStr = localDayKey(arg.date); // "YYYY-MM-DD" in local timezone
     setDayPanelDate(dateStr);
     return "stop" as const;
-  };
+  }, []);
 
-  const handleEventClick = (clickInfo: EventClickArg) => {
+  const handleEventClick = useCallback((clickInfo: EventClickArg) => {
     // List rows open the event modal directly (there's no day grid to anchor a panel to)
     if (clickInfo.view.type.startsWith("list")) {
       const listEv = clickInfo.event.extendedProps.event as EventType;
       setSelectedRange(null);
       setSelectedEvent(listEv);
       setModalOpen(true);
-      onEventOpen?.(listEv.id, listEv.startTime);
+      onEventOpenRef.current?.(listEv.id, listEv.startTime);
       return;
     }
     // Clicking an event in the calendar grid shows the day panel first
@@ -505,19 +624,20 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       date = clickedDayUnder(clickInfo.jsEvent, clickInfo.el) ?? (() => {
         const today = dayKey(new Date(), timeZone);
         if (today >= firstDay && today <= lastDay) return today;
-        return rangeStartLocal && rangeStartLocal > firstDay ? rangeStartLocal : firstDay;
+        const rangeStart = rangeStartLocalRef.current;
+        return rangeStart && rangeStart > firstDay ? rangeStart : firstDay;
       })();
       if (date < firstDay) date = firstDay;
       if (date > lastDay) date = lastDay;
     } else {
       // Use local date (browser timezone) so the panel opens on the correct local day.
-      date = new Date(ev.startTime).toLocaleDateString("en-CA"); // YYYY-MM-DD local
+      date = localDayKey(new Date(ev.startTime)); // YYYY-MM-DD local
     }
     setDayPanelDate(date);
-    onEventOpen?.(ev.id, ev.startTime);
-  };
+    onEventOpenRef.current?.(ev.id, ev.startTime);
+  }, [timeZone]);
 
-  const handleEventDrop = async (dropInfo: EventDropArg) => {
+  const handleEventDrop = useCallback(async (dropInfo: EventDropArg) => {
     const event = dropInfo.event.extendedProps.event as EventType;
     if (!calendarIsWritable(event.calendarId)) {
       dropInfo.revert();
@@ -546,9 +666,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       dropInfo.revert();
       toast.error("Couldn't move event — change reverted");
     }
-  };
+  }, [calendarIsWritable, refreshAgenda]);
 
-  const handleEventResize = async (resizeInfo: EventResizeDoneArg) => {
+  const handleEventResize = useCallback(async (resizeInfo: EventResizeDoneArg) => {
     const event = resizeInfo.event.extendedProps.event as EventType;
     if (!calendarIsWritable(event.calendarId)) {
       resizeInfo.revert();
@@ -576,9 +696,9 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
       resizeInfo.revert();
       toast.error("Couldn't resize event — change reverted");
     }
-  };
+  }, [calendarIsWritable, refreshAgenda]);
 
-  const handleDatesSet = async (dateInfo: DatesSetArg) => {
+  const handleDatesSet = useCallback(async (dateInfo: DatesSetArg) => {
     // Remember the view the user navigated to via FullCalendar's own buttons —
     // except the one a deep link forced on mount, which isn't the user's choice.
     if (isViewName(dateInfo.view.type)) {
@@ -590,8 +710,8 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     }
     // FullCalendar has consumed initialDate; drop it so a remount starts fresh.
     setInitialDate(undefined);
-    setRangeStartLocal(dateInfo.start.toLocaleDateString("en-CA"));
-    onVisibleDateChange?.(dateInfo.view.currentStart);
+    setRangeStartLocal(localDayKey(dateInfo.start));
+    onVisibleDateChangeRef.current?.(dateInfo.view.currentStart);
     // Cancel any in-flight fetch from a previous navigation
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -614,7 +734,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         toast.error("Couldn't load events for this period", { id: "events-load" });
       }
     }
-  };
+  }, []);
 
   const handleSaveEvent = async (data: EventFormData) => {
     // On failure the modal stays open so the user's input isn't lost.
@@ -749,18 +869,11 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
 
   const defaultCalendar = calendars.find((c) => c.isDefault) || calendars[0];
 
-  /** Derive a short region label from a location string for badge display. */
-  const regionLabel = (location: string | null | undefined): string | null => {
-    if (!location) return null;
-    if (location.includes("香港") || location.toLowerCase().includes("hong kong")) return "HK";
-    return null;
-  };
-
   // Custom event content — title-first with smaller muted time for timed events
-  const renderEventContent = (arg: EventContentArg) => {
+  const renderEventContent = useCallback((arg: EventContentArg) => {
     const { event, timeText } = arg;
     const viewType = arg.view.type;
-    const color = event.backgroundColor || "#4285f4";
+    const color = event.backgroundColor || DEFAULT_COLOR;
     const ev = event.extendedProps.event as EventType;
     const region = regionLabel(ev?.location);
 
@@ -784,9 +897,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     if (viewType.startsWith("list")) {
       // Collapsed multi-day row (see fcEvents) — show where the run ends
       const untilDate = event.extendedProps.untilDate as string | undefined;
-      const untilLabel = untilDate
-        ? new Date(untilDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })
-        : null;
+      const untilLabel = untilDate ? formatDayKeyShort(untilDate) : null;
       return (
         <span className="text-sm flex items-center gap-1.5 flex-wrap">
           {wcToday && <span title="Match today" aria-label="Match today">🔴</span>}
@@ -876,13 +987,76 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         {timeText && <span className="ec-event-time">{timeText}</span>}
       </div>
     );
-  };
+  }, [worldCupActive]);
+
+  const eventClassNames = useCallback((arg: EventContentArg) => {
+    const classes: string[] = [];
+    // Long runs (pop-ups, exhibitions, fairs): quiet style so they don't dominate
+    if (arg.event.extendedProps.isLong) {
+      classes.push("fc-event-long");
+    }
+    // Timed events in month grid: transparent background, dot style
+    if (!arg.event.allDay && arg.view.type.startsWith("dayGrid")) {
+      classes.push("fc-event-timed-dot");
+    }
+    // Birth animation for newly created events
+    if (arg.event.id === newEventId) {
+      classes.push("fc-event-new");
+    }
+    return classes;
+  }, [newEventId]);
+
+  const customButtons = useMemo(() => ({
+    menu: {
+      text: "☰",
+      hint: "Open menu",
+      click: () => mobileMenuRef.current?.(),
+    },
+    search: {
+      text: "🔍",
+      hint: "Search events (⌘K)",
+      click: () => searchOpenRef.current?.(),
+    },
+  }), []);
+
+  // Reminders only consider timed events; a stable list keeps EventReminder's
+  // 30 s poll from being torn down and rescanned on every render.
+  const timedEvents = useMemo(() => events.filter((e) => !e.allDay), [events]);
+
+  const bookmarkedIds = useMemo(() => new Set((bookmarks ?? []).map((b) => b.id)), [bookmarks]);
+
+  const handleUpcomingClick = useCallback((id: string) => openById(id), [openById]);
+
+  const closeDayPanel = useCallback(() => setDayPanelDate(null), []);
+
+  const handlePanelBookmarkToggle = useCallback((id: string, next: boolean) => {
+    onBookmarkToggleRef.current?.(id, next).catch(() =>
+      toast.error("Couldn't update bookmark — please try again"),
+    );
+  }, []);
+
+  const handlePanelCreateEvent = useCallback((date: string) => {
+    setSelectedEvent(null);
+    // Default to 10:00 AM on the focused date in the local timezone.
+    const localDate = new Date(`${date}T10:00:00`);
+    const start = localDate.toISOString();
+    localDate.setHours(localDate.getHours() + 1);
+    const end = localDate.toISOString();
+    setSelectedRange({ start, end, allDay: false });
+    setModalOpen(true);
+  }, []);
+
+  const handlePanelEditEvent = useCallback((event: EventType) => {
+    setSelectedRange(null);
+    setSelectedEvent(event);
+    setModalOpen(true);
+  }, []);
 
   return (
     <>
       {/* Event reminder toasts */}
       <EventReminder
-        events={events.filter((e) => !e.allDay)}
+        events={timedEvents}
         calendars={calendars}
       />
       {/* Calendar + optional day-detail panel side by side */}
@@ -916,13 +1090,14 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
                   onClick={() => changeViewTo(t.view)}
                   className={cn(
                     "rounded px-2 py-1 text-xs md:px-3 md:text-sm transition-colors",
-                    isMobile && "flex-1 min-h-8",
+                    isMobile && "flex-1 min-h-10",
                     t.view === view
                       ? "bg-primary text-primary-foreground"
                       : "hover:bg-muted",
                   )}
                 >
-                  {t.label}
+                  {/* The Week view shows 3 days on phones (see VIEWS_MOBILE) */}
+                  {isMobile && t.view === "timeGridWeek" ? "3 Days" : t.label}
                 </button>
               ))}
             </div>
@@ -974,79 +1149,34 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
                   </button>
                 )}
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              {/* pb-24 keeps the last row clear of the floating create button */}
+              <div className="min-h-0 flex-1 overflow-y-auto pb-24">
                 <UpcomingAgenda
                   events={filteredAgendaEvents}
                   timeZone={timeZone}
-                  onEventClick={(id) => openById(id)}
+                  onEventClick={handleUpcomingClick}
                   initialNow={initialNow}
                 />
               </div>
             </div>
           ) : (
-          <FullCalendar
-            ref={calendarRef}
-            plugins={[
-              dayGridPlugin,
-              timeGridPlugin,
-              interactionPlugin,
-              listPlugin,
-            ]}
-            customButtons={{
-              menu: {
-                text: "☰",
-                hint: "Open menu",
-                click: () => mobileMenuRef.current?.(),
-              },
-              search: {
-                text: "🔍",
-                hint: "Search events (⌘K)",
-                click: () => searchOpenRef.current?.(),
-              },
-            }}
-            headerToolbar={isMobile ? {
-              left: "menu prev,next",
-              center: "title",
-              right: "search today",
-            } : {
-              left: "prev,next today",
-              center: "title",
-              right: "",
-            }}
-            buttonText={{
-              today: "Today",
-              month: "Month",
-              week: "Week",
-              day: "Day",
-              list: "List",
-            }}
-            // Short list-week title on phones ("Oct 26 – Nov 1") so the toolbar stays one row
-            views={isMobile ? { listWeek: { titleFormat: { month: "short", day: "numeric" } } } : undefined}
+          <CalendarGrid
+            calendarRef={calendarRef}
+            customButtons={customButtons}
+            headerToolbar={isMobile ? HEADER_TOOLBAR_MOBILE : HEADER_TOOLBAR_DESKTOP}
+            // Phones: short list-week title and a 3-day "Week" (see VIEWS_MOBILE)
+            views={isMobile ? VIEWS_MOBILE : undefined}
             initialView={view}
             initialDate={initialDate}
-            eventOrder="rank,start,-duration,allDay,title"
+            eventOrder={EVENT_ORDER}
             editable={!isMobile}
-            selectable={true}
-            selectMirror={true}
-            dayMaxEvents={isMobile ? 3 : true}
+            // Drag-to-select fights touch scrolling on phones; dateClick still opens the day
+            selectable={!isMobile}
+            selectMirror={!isMobile}
+            dayMaxEvents={isMobile ? 2 : true}
             events={fcEvents}
             eventContent={renderEventContent}
-            eventClassNames={(arg) => {
-              const classes: string[] = [];
-              // Long runs (pop-ups, exhibitions, fairs): quiet style so they don't dominate
-              if (arg.event.extendedProps.isLong) {
-                classes.push("fc-event-long");
-              }
-              // Timed events in month grid: transparent background, dot style
-              if (!arg.event.allDay && arg.view.type.startsWith("dayGrid")) {
-                classes.push("fc-event-timed-dot");
-              }
-              // Birth animation for newly created events
-              if (arg.event.id === newEventId) {
-                classes.push("fc-event-new");
-              }
-              return classes;
-            }}
+            eventClassNames={eventClassNames}
             select={handleDateSelect}
             dateClick={handleDateClick}
             moreLinkClick={handleMoreLinkClick}
@@ -1068,32 +1198,11 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
             events={filteredEvents}
             calendars={calendars}
             modal={isMobile}
-            bookmarkedIds={new Set((bookmarks ?? []).map((b) => b.id))}
-            onBookmarkToggle={
-              onBookmarkToggle
-                ? (id, next) => {
-                    onBookmarkToggle(id, next).catch(() =>
-                      toast.error("Couldn't update bookmark — please try again"),
-                    );
-                  }
-                : undefined
-            }
-            onClose={() => setDayPanelDate(null)}
-            onCreateEvent={(date) => {
-              setSelectedEvent(null);
-              // Default to 10:00 AM on the focused date in the local timezone.
-              const localDate = new Date(`${date}T10:00:00`);
-              const start = localDate.toISOString();
-              localDate.setHours(localDate.getHours() + 1);
-              const end = localDate.toISOString();
-              setSelectedRange({ start, end, allDay: false });
-              setModalOpen(true);
-            }}
-            onEditEvent={(event) => {
-              setSelectedRange(null);
-              setSelectedEvent(event);
-              setModalOpen(true);
-            }}
+            bookmarkedIds={bookmarkedIds}
+            onBookmarkToggle={onBookmarkToggle ? handlePanelBookmarkToggle : undefined}
+            onClose={closeDayPanel}
+            onCreateEvent={handlePanelCreateEvent}
+            onEditEvent={handlePanelEditEvent}
           />
         )}
       </div>
@@ -1118,12 +1227,13 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
           }
           setModalOpen(true);
         }}
-        className="fixed bottom-6 right-6 size-14 rounded-full bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 active:scale-95 flex items-center justify-center z-20 transition-all"
+        className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[max(1.5rem,env(safe-area-inset-right))] size-14 rounded-full bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 active:scale-95 flex items-center justify-center z-20 transition-[color,background-color,scale,transform]"
         aria-label="Create new event"
       >
         <Plus className="size-6" />
       </button>
 
+      {modalMounted && (
       <EventModal
         open={modalOpen}
         onOpenChange={(open) => {
@@ -1174,6 +1284,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         bookmarked={selectedEvent ? (bookmarks ?? []).some((b) => b.id === selectedEvent.id) : false}
         onBookmarkToggle={onBookmarkToggle}
       />
+      )}
     </>
   );
 }

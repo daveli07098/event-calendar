@@ -113,6 +113,9 @@ function stubMatchMedia(initialMatches: boolean) {
   };
 }
 
+/** The grid (FullCalendar) is a next/dynamic chunk — wait for it to mount. */
+const gridMounted = () => screen.findByTestId("fullcalendar-mock", {}, { timeout: 5000 });
+
 vi.mock("@/components/agenda/UpcomingAgenda", () => ({
   UpcomingAgenda: () => React.createElement("div", { "data-testid": "agenda-mock" }),
 }));
@@ -132,21 +135,68 @@ describe("CalendarView — mobile layout", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[]} calendars={calendars} />);
     });
+    await gridMounted();
     expect(firstFCProps?.initialView).toBe("dayGridMonth");
     await act(async () => { mm.fire(false); });
     expect(changeViewSpy).not.toHaveBeenCalled();
   });
 
-  it("shows one five-tab view switcher on mobile, with no FC footer toolbar", async () => {
+  it("shows one five-tab view switcher on mobile (Week reads 3 Days), with no FC footer toolbar", async () => {
     stubMatchMedia(true);
     localStorage.setItem("calendar.view", "listWeek");
     await act(async () => {
       render(<CalendarView initialEvents={[]} calendars={calendars} />);
     });
+    await gridMounted();
     expect(latestFCProps?.footerToolbar).toBeUndefined();
     const group = screen.getByRole("group", { name: "Calendar view" });
     const tabs = within(group).getAllByRole("button").map((t) => t.textContent);
-    expect(tabs).toEqual(["Upcoming", "Month", "Week", "Day", "List"]);
+    expect(tabs).toEqual(["Upcoming", "Month", "3 Days", "Day", "List"]);
+  });
+
+  it("phones get a 3-day Week, 2 events per month cell, and no drag-select", async () => {
+    stubMatchMedia(true);
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    await act(async () => {
+      render(<CalendarView initialEvents={[]} calendars={calendars} />);
+    });
+    await gridMounted();
+    const views = latestFCProps?.views as Record<string, Record<string, unknown>>;
+    expect(views.timeGridWeek).toEqual({ type: "timeGrid", duration: { days: 3 } });
+    expect(views.listWeek.titleFormat).toEqual({ month: "short", day: "numeric" });
+    expect(latestFCProps?.dayMaxEvents).toBe(2);
+    expect(latestFCProps?.selectable).toBe(false);
+    expect(latestFCProps?.selectMirror).toBe(false);
+    expect(typeof latestFCProps?.dateClick).toBe("function");
+  });
+
+  it("desktop keeps the full week, auto event limit, and drag-select", async () => {
+    stubMatchMedia(false);
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    await act(async () => {
+      render(<CalendarView initialEvents={[]} calendars={calendars} />);
+    });
+    await gridMounted();
+    expect(latestFCProps?.views).toBeUndefined();
+    expect(latestFCProps?.dayMaxEvents).toBe(true);
+    expect(latestFCProps?.selectable).toBe(true);
+    expect(latestFCProps?.selectMirror).toBe(true);
+  });
+
+  it("keeps FullCalendar props referentially stable across unrelated re-renders", async () => {
+    stubMatchMedia(false);
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    const { rerender } = render(<CalendarView initialEvents={[]} calendars={calendars} />);
+    await gridMounted();
+    const before = latestFCProps!;
+    // New parent callback identities must not churn the props FC diffs
+    await act(async () => {
+      rerender(<CalendarView initialEvents={[]} calendars={calendars} onEventOpen={() => {}} onVisibleDateChange={() => {}} />);
+    });
+    const after = latestFCProps!;
+    for (const key of ["events", "eventContent", "eventClassNames", "customButtons", "headerToolbar", "eventClick", "datesSet", "plugins", "buttonText"]) {
+      expect(after[key], key).toBe(before[key]);
+    }
   });
 
   it("offers search next to the menu in the mobile Upcoming view", async () => {
@@ -166,6 +216,7 @@ describe("CalendarView — mobile layout", () => {
     await act(async () => {
       render(<CalendarView initialEvents={[]} calendars={calendars} />);
     });
+    await gridMounted();
     expect(latestFCProps?.footerToolbar).toBeUndefined();
     expect((latestFCProps?.headerToolbar as { right: string }).right).toBe("");
     const group = screen.getByRole("group", { name: "Calendar view" });
