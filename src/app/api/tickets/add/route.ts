@@ -3,11 +3,14 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { calendarIsWritable } from "@/lib/event-access";
 import { enrichLocationWithCountry } from "@/lib/detect-country";
+import { EXPLORER_CALENDAR_NAMES, SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 
-const TICKET_CALENDAR_NAME = "event-reminders";
+// New Explorer calendars get the current name ("event-explorer", listed first);
+// lookups also match the legacy "event-reminders" name until the rename script has run.
+const TICKET_CALENDAR_NAMES: string[] = [...EXPLORER_CALENDAR_NAMES];
 const TICKET_CALENDAR_COLOR = "#f97316"; // warm orange — distinct from default calendars
 
-const SALE_CALENDAR_NAME = "sale-ticket";
+const SALE_CALENDAR_NAME = SALE_TICKET_CALENDAR_NAME;
 const SALE_CALENDAR_COLOR = "#8b5cf6"; // purple — alerts for when sales open
 
 // HK ticketing domains and country enrichment are handled by src/lib/detect-country.ts
@@ -133,9 +136,11 @@ export async function POST(req: NextRequest) {
   // If collaborative, the caller must also write a shadow copy to the user's own calendar.
   async function resolveCalendar(
     targetId: string | undefined,
-    calName: string,
+    calNames: string[],
     calColor: string,
   ) {
+    // calNames[0] is the name a new calendar is created with.
+    const calName = calNames[0];
     if (targetId) {
       const cal = await prisma.calendar.findUnique({ where: { id: targetId } });
       if (!cal) return null;
@@ -158,7 +163,7 @@ export async function POST(req: NextRequest) {
 
     // No explicit target — find or create own calendar
     // Prefer the owner's site-shared calendar if they have duplicates by name
-    let calendar = await prisma.calendar.findFirst({ where: { userId: uid, name: calName }, orderBy: { isSiteShared: "desc" } });
+    let calendar = await prisma.calendar.findFirst({ where: { userId: uid, name: { in: calNames } }, orderBy: { isSiteShared: "desc" } });
     if (!calendar) {
       calendar = await prisma.calendar.create({
         data: { userId: uid, name: calName, color: calColor, isDefault: false, isVisible: true },
@@ -168,8 +173,9 @@ export async function POST(req: NextRequest) {
   }
 
   // Shared helper: create a shadow copy in the user's own calendar (hidden by default)
-  async function ensureShadowCalendar(calName: string, calColor: string) {
-    let own = await prisma.calendar.findFirst({ where: { userId: uid, name: calName } });
+  async function ensureShadowCalendar(calNames: string[], calColor: string) {
+    const calName = calNames[0];
+    let own = await prisma.calendar.findFirst({ where: { userId: uid, name: { in: calNames } } });
     if (!own) {
       own = await prisma.calendar.create({
         data: { userId: uid, name: calName, color: calColor, isDefault: false, isVisible: false },
@@ -178,7 +184,7 @@ export async function POST(req: NextRequest) {
     return own;
   }
 
-  const resolved = await resolveCalendar(targetCalendarId, TICKET_CALENDAR_NAME, TICKET_CALENDAR_COLOR);
+  const resolved = await resolveCalendar(targetCalendarId, TICKET_CALENDAR_NAMES, TICKET_CALENDAR_COLOR);
   if (!resolved) {
     return NextResponse.json({ error: "Target calendar not found or access denied" }, { status: 404 });
   }
@@ -220,7 +226,7 @@ export async function POST(req: NextRequest) {
 
   // If target is collaborative, create a hidden shadow copy in user's own calendar
   if (isCollaborative) {
-    const shadowCal = await ensureShadowCalendar(TICKET_CALENDAR_NAME, TICKET_CALENDAR_COLOR);
+    const shadowCal = await ensureShadowCalendar(TICKET_CALENDAR_NAMES, TICKET_CALENDAR_COLOR);
     await prisma.event.create({ data: { calendarId: shadowCal.id, ...eventData, ...(ticket.category ? { category: ticket.category } : {}) } });
   }
 
@@ -238,7 +244,7 @@ export async function POST(req: NextRequest) {
       ];
 
   if (saleWindows.length > 0) {
-    const saleResolved = await resolveCalendar(targetSaleCalendarId, SALE_CALENDAR_NAME, SALE_CALENDAR_COLOR);
+    const saleResolved = await resolveCalendar(targetSaleCalendarId, [SALE_CALENDAR_NAME], SALE_CALENDAR_COLOR);
     const saleCalendar = saleResolved?.calendar ?? await (async () => {
       let c = await prisma.calendar.findFirst({ where: { userId: uid, name: SALE_CALENDAR_NAME }, orderBy: { isSiteShared: "desc" } });
       if (!c) c = await prisma.calendar.create({ data: { userId: uid, name: SALE_CALENDAR_NAME, color: SALE_CALENDAR_COLOR, isDefault: false, isVisible: true } });
@@ -277,7 +283,7 @@ export async function POST(req: NextRequest) {
       saleEventIds.push(wEvent.id);
 
       if (saleIsCollaborative) {
-        const shadowSaleCal = await ensureShadowCalendar(SALE_CALENDAR_NAME, SALE_CALENDAR_COLOR);
+        const shadowSaleCal = await ensureShadowCalendar([SALE_CALENDAR_NAME], SALE_CALENDAR_COLOR);
         await prisma.event.create({ data: { calendarId: shadowSaleCal.id, ...wEventData } });
       }
     }

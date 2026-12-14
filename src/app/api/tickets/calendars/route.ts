@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  EXPLORER_CALENDAR_NAMES,
+  SALE_TICKET_CALENDAR_NAME,
+  isExplorerCalendarName,
+} from "@/lib/calendar-names";
 
-const TICKET_CALENDAR_NAME = "event-reminders";
-const SALE_CALENDAR_NAME = "sale-ticket";
+const SALE_CALENDAR_NAME = SALE_TICKET_CALENDAR_NAME;
+const LOOKUP_NAMES: string[] = [...EXPLORER_CALENDAR_NAMES, SALE_CALENDAR_NAME];
 
 export type TicketCalendarOption = {
   id: string;
@@ -21,7 +26,8 @@ export type TicketCalendarsResponse = {
 
 /**
  * GET /api/tickets/calendars
- * Returns available "event-reminders" and "sale-ticket" calendars:
+ * Returns available Explorer ("event-explorer", or legacy "event-reminders")
+ * and "sale-ticket" calendars (the `eventReminders` key is kept for clients):
  *   - User's own (if exists)
  *   - Collaborative calendars the user has joined with those names
  */
@@ -35,7 +41,7 @@ export async function GET() {
 
   // Own calendars with these names
   const ownCalendars = await prisma.calendar.findMany({
-    where: { userId: uid, name: { in: [TICKET_CALENDAR_NAME, SALE_CALENDAR_NAME] } },
+    where: { userId: uid, name: { in: LOOKUP_NAMES } },
   });
 
   // Collaborative calendars the user has joined (not their own)
@@ -49,7 +55,7 @@ export async function GET() {
     .filter(
       (c) =>
         c.shareMode === "collaborative" &&
-        [TICKET_CALENDAR_NAME, SALE_CALENDAR_NAME].includes(c.name) &&
+        LOOKUP_NAMES.includes(c.name) &&
         c.userId !== uid, // exclude own calendars that happen to be shared
     );
 
@@ -64,10 +70,10 @@ export async function GET() {
 
   const eventReminders: TicketCalendarOption[] = [
     ...ownCalendars
-      .filter((c) => c.name === TICKET_CALENDAR_NAME)
+      .filter((c) => isExplorerCalendarName(c.name))
       .map((c) => toOption(c, true, null)),
     ...collaborativeCalendars
-      .filter((c) => c.name === TICKET_CALENDAR_NAME)
+      .filter((c) => isExplorerCalendarName(c.name))
       .map((c) => {
         const owner = (c as typeof collaborativeCalendars[0]).user;
         return toOption(c, false, owner?.name ?? owner?.email ?? "Unknown");

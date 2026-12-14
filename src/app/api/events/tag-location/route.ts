@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writableCalendarIds } from "@/lib/event-access";
-import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
+import { isExplorerCalendarName, isSaleCalendarName } from "@/lib/calendar-names";
 // Rules shared with CalendarView's location filter — counts and filtering must agree.
 import { LOCATION_RULES, detectLocationTag as detectCountry } from "@/lib/location-tags";
 
@@ -46,8 +46,11 @@ export async function GET(_req: NextRequest) {
     if (ev.endTime.getTime() < now) continue;
     // Same partition as the quick filter: sale windows (and the legacy
     // "ticket" category) count as Ticket sales, never under their category.
-    if (ev.calendar.name === SALE_TICKET_CALENDAR_NAME || ev.category === "ticket") salesCount++;
-    else if (ev.category) categoryCounts[ev.category] = (categoryCounts[ev.category] ?? 0) + 1;
+    if (isSaleCalendarName(ev.calendar.name) || ev.category === "ticket") salesCount++;
+    // Category chips filter the Event Explorer only, so personal events don't count.
+    else if (ev.category && isExplorerCalendarName(ev.calendar.name)) {
+      categoryCounts[ev.category] = (categoryCounts[ev.category] ?? 0) + 1;
+    }
   }
 
   return NextResponse.json({

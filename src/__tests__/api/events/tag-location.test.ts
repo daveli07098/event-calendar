@@ -33,7 +33,7 @@ describe("GET /api/events/tag-location", () => {
   it("counts upcoming events per category and ticket sales separately", async () => {
     const future = new Date(Date.now() + DAY);
     const past = new Date(Date.now() - DAY);
-    const ev = (category: string | null, endTime: Date, cal = "event-reminders") => ({
+    const ev = (category: string | null, endTime: Date, cal = "event-explorer") => ({
       id: Math.random().toString(36),
       title: "Show",
       location: null,
@@ -48,13 +48,15 @@ describe("GET /api/events/tag-location", () => {
       ev("concert", future, "sale-ticket"), // a sale window, counted as a sale only
       ev("ticket", future), // legacy ticket category folds into sales
       ev("anime", future),
+      ev("anime", future, "event-reminders"), // legacy Explorer name still counts
+      ev("concert", future, "Personal"), // personal events never feed category chips
       ev(null, future),
     ]);
 
     const res = await GET(req());
     const body = await res.json();
-    expect(body.categoryCounts).toEqual({ concert: 2, anime: 1 });
+    expect(body.categoryCounts).toEqual({ concert: 2, anime: 2 });
     expect(body.salesCount).toBe(2);
-    expect(body.total).toBe(7);
+    expect(body.total).toBe(9);
   });
 });

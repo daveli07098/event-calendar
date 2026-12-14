@@ -1,5 +1,5 @@
 import { isLongSpan, storedDateKey } from "@/lib/agenda";
-import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
+import { calendarKind, isSaleCalendarName } from "@/lib/calendar-names";
 
 export type ReminderKind =
   | "sale-1d"
@@ -34,6 +34,15 @@ export interface PushPayload {
   tag: string;
   eventId: string;
   kind: ReminderKind;
+}
+
+/**
+ * Reminder channels (push and the ICS feed) cover only ticket sales, the
+ * user's personal calendars, and events the user bookmarked. Browsing the
+ * Event Explorer is not a subscription: its events need a bookmark.
+ */
+export function reminderEligible(calendarName: string | null | undefined, bookmarked: boolean): boolean {
+  return bookmarked || calendarKind(calendarName) !== "explorer";
 }
 
 const MIN = 60_000;
@@ -97,7 +106,7 @@ export function dueReminders(events: ReminderEvent[], now: Date): DueReminder[] 
     // Never remind about something that has already started.
     if (startMs <= nowMs) continue;
 
-    const offsets = e.calendarName === SALE_TICKET_CALENDAR_NAME ? SALE_OFFSETS : EVENT_OFFSETS;
+    const offsets = isSaleCalendarName(e.calendarName) ? SALE_OFFSETS : EVENT_OFFSETS;
     // Offsets run largest to smallest; only the most imminent due kind is sent,
     // the older ones are reported as superseded so they never fire later.
     const due: DueReminder[] = [];

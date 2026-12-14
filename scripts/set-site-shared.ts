@@ -2,7 +2,10 @@
  * Mark (or unmark) an owner's calendars as site-wide shared, read-only calendars.
  * Every signed-in user is auto-joined as a viewer (see src/lib/site-calendar.ts).
  *
- * Run: npx tsx scripts/set-site-shared.ts --email <owner> [--names event-reminders,sale-ticket] [--off] [--dry-run]
+ * Run: npx tsx scripts/set-site-shared.ts --email <owner> [--names event-explorer,sale-ticket] [--off] [--dry-run]
+ *
+ * The Explorer calendar may still carry its legacy name "event-reminders" (until
+ * scripts/rename-explorer-calendar.ts --apply runs); naming either one matches both.
  */
 
 import { PrismaClient } from "@prisma/client";
@@ -11,6 +14,8 @@ import * as dotenv from "dotenv";
 import { randomBytes } from "crypto";
 
 dotenv.config({ path: ".env.local" });
+
+const EXPLORER_NAMES = ["event-explorer", "event-reminders"];
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -23,7 +28,9 @@ async function main() {
     console.error("Usage: tsx scripts/set-site-shared.ts --email <owner> [--names a,b] [--off] [--dry-run]");
     process.exit(1);
   }
-  const names = (arg("names") ?? "event-reminders,sale-ticket").split(",").map((s) => s.trim()).filter(Boolean);
+  const requested = (arg("names") ?? "event-explorer,sale-ticket").split(",").map((s) => s.trim()).filter(Boolean);
+  // Explorer names are interchangeable during the rename transition.
+  const names = [...new Set(requested.flatMap((n) => (EXPLORER_NAMES.includes(n) ? EXPLORER_NAMES : [n])))];
   const off = process.argv.includes("--off");
   const dryRun = process.argv.includes("--dry-run");
 

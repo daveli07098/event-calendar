@@ -57,7 +57,7 @@ describe("GET /api/venues/events", () => {
     const futureUnmatched = new Date(now + 3 * 24 * 60 * 60 * 1000);
 
     const events = [
-      // event-reminders (ticket) event with a Seat: and Ticket URL: line in its description.
+      // event-explorer (ticket) event with a Seat: and Ticket URL: line in its description.
       mockEvent({
         id: "evt-1",
         calendarId: "cal-1",
@@ -67,7 +67,7 @@ describe("GET /api/venues/events", () => {
           "Some details\nSeat: Level 5 Block 519B Row M Seat 547\nTicket URL: https://example.com/t1",
         startTime: future1,
         endTime: new Date(future1.getTime() + 2 * 60 * 60 * 1000),
-        calendar: mockCalendar({ id: "cal-1", name: "event-reminders" }),
+        calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
       }),
       // Regular (non-ticket) calendar event at the same venue, written without the comma suffix.
       mockEvent({
@@ -114,7 +114,7 @@ describe("GET /api/venues/events", () => {
       seat: "Level 5 Block 519B Row M Seat 547",
       ticketUrl: "https://example.com/t1",
       hasSeatMap: true,
-      calendarName: "event-reminders",
+      calendarName: "event-explorer",
     });
 
     const evt2 = venue.upcoming.find((e: { id: string }) => e.id === "evt-2");

@@ -1,4 +1,4 @@
-import { SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
+import { isSaleCalendarName } from "@/lib/calendar-names";
 import { isLongSpan, storedDateKey } from "@/lib/agenda";
 
 // ── ICS helpers (RFC 5545) ────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ function utcAt(event: FeedEvent, dayOffset: number, hour: number): Date {
  */
 export function buildAlarms(event: FeedEvent): string[] {
   const title = event.title;
-  if (event.calendarName === SALE_TICKET_CALENDAR_NAME) {
+  if (isSaleCalendarName(event.calendarName)) {
     return [
       ...alarm("TRIGGER:-P1D", `🎫 Sale opens tomorrow: ${title}`),
       ...alarm("TRIGGER:-PT15M", `🎫 Sale opens in 15 min: ${title}`),

@@ -46,7 +46,7 @@ describe("POST /api/tickets/diff — venue-timezone-aware comparison", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setMockSession(mockSession);
-    prismaMock.calendar.findMany.mockResolvedValue([mockCalendar({ id: "cal-1", name: "event-reminders" })]);
+    prismaMock.calendar.findMany.mockResolvedValue([mockCalendar({ id: "cal-1", name: "event-explorer" })]);
   });
 
   it("acceptance criterion: an already-corrupted stored instant (04:00Z, should be 03:00Z for 12:00 JST) is surfaced as a real change, not 'no change'", async () => {
@@ -59,7 +59,7 @@ describe("POST /api/tickets/diff — venue-timezone-aware comparison", () => {
         startTime: new Date("2026-07-31T04:00:00.000Z"),
         description: `A great show\n\nTicket URL: ${TICKET_URL}`,
       }),
-      calendar: mockCalendar({ id: "cal-1", name: "event-reminders" }),
+      calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
     };
     prismaMock.event.findMany.mockResolvedValue([corruptedEvent]);
 
@@ -88,7 +88,7 @@ describe("POST /api/tickets/diff — venue-timezone-aware comparison", () => {
         startTime: new Date("2026-07-31T03:00:00.000Z"),
         description: `A great show\n\nTicket URL: ${TICKET_URL}`,
       }),
-      calendar: mockCalendar({ id: "cal-1", name: "event-reminders" }),
+      calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
     };
     prismaMock.event.findMany.mockResolvedValue([correctEvent]);
 
@@ -111,7 +111,7 @@ describe("POST /api/tickets/diff — venue-timezone-aware comparison", () => {
         startTime: new Date("2026-07-31T04:00:00.000Z"), // 12:00 HKT
         description: `A great show\n\nTicket URL: ${TICKET_URL}`,
       }),
-      calendar: mockCalendar({ id: "cal-1", name: "event-reminders" }),
+      calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
     };
     prismaMock.event.findMany.mockResolvedValue([event]);
 

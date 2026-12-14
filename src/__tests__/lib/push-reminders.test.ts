@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPayload, dueReminders, type ReminderEvent } from "@/lib/push-reminders";
+import { buildPayload, dueReminders, reminderEligible, type ReminderEvent } from "@/lib/push-reminders";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -13,7 +13,7 @@ function ev(over: Partial<ReminderEvent> = {}): ReminderEvent {
     startTime: base,
     endTime: new Date(base.getTime() + 3 * HOUR),
     allDay: false,
-    calendarName: "event-reminders",
+    calendarName: "event-explorer",
     ...over,
   };
 }
@@ -115,5 +115,20 @@ describe("buildPayload", () => {
     expect(p.body).toBe("Concert · 18:00 HKT · AsiaWorld-Expo");
     expect(p.url).toBe("/calendar?date=2026-11-10&event=e1");
     expect(p.tag).toBe("e1:sale-15m");
+  });
+});
+
+describe("reminderEligible", () => {
+  it("always covers sale-ticket and personal calendars", () => {
+    expect(reminderEligible("sale-ticket", false)).toBe(true);
+    expect(reminderEligible("Main", false)).toBe(true);
+    expect(reminderEligible(null, false)).toBe(true);
+  });
+
+  it("covers Explorer events only when bookmarked, under either Explorer name", () => {
+    expect(reminderEligible("event-explorer", false)).toBe(false);
+    expect(reminderEligible("event-reminders", false)).toBe(false);
+    expect(reminderEligible("event-explorer", true)).toBe(true);
+    expect(reminderEligible("event-reminders", true)).toBe(true);
   });
 });

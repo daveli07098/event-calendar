@@ -28,8 +28,9 @@ function seed(event: Record<string, unknown>) {
     {
       id: "u1",
       pushSubscriptions: [{ endpoint: "https://fcm.googleapis.com/a", p256dh: "p", auth: "a" }],
-      calendars: [{ id: "c1" }],
+      calendars: [{ id: "c1", name: "Main" }],
       calendarMemberships: [],
+      eventBookmarks: [],
     },
   ]);
   m.eventFind.mockResolvedValue([
@@ -130,12 +131,104 @@ describe("push dispatch", () => {
 
   it("pages through all subscribed users in id order instead of capping", async () => {
     const mk = (n: number) =>
-      Array.from({ length: n }, (_, i) => ({ id: `u${i}`, pushSubscriptions: [], calendars: [], calendarMemberships: [] }));
+      Array.from({ length: n }, (_, i) => ({ id: `u${i}`, pushSubscriptions: [], calendars: [], calendarMemberships: [], eventBookmarks: [] }));
     m.userFind.mockResolvedValueOnce(mk(200)).mockResolvedValueOnce(mk(5));
     const res = await call(good);
     expect((await res.json()).users).toBe(205);
     expect(m.userFind).toHaveBeenCalledTimes(2);
     expect(m.userFind.mock.calls[0][0].orderBy).toEqual({ id: "asc" });
     expect(m.userFind.mock.calls[1][0]).toMatchObject({ cursor: { id: "u199" }, skip: 1 });
+  });
+
+  describe("eligibility: sale + personal + bookmarked only", () => {
+    const sub = [{ endpoint: "https://fcm.googleapis.com/a", p256dh: "p", auth: "a" }];
+    // 09:05 HKT: every all-day event below is due an event-day reminder.
+    const allDay = { allDay: true, startTime: new Date("2026-11-10T00:00:00Z"), endTime: new Date("2026-11-11T00:00:00Z"), location: null };
+    const row = (id: string, calendarId: string, name: string) => ({ id, calendarId, title: id, calendar: { name }, ...allDay });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-10T01:05:00Z"));
+    });
+
+    it("pushes sale, personal and bookmarked Explorer events but not other Explorer events", async () => {
+      m.userFind.mockResolvedValue([
+        {
+          id: "u1",
+          pushSubscriptions: sub,
+          calendars: [{ id: "personal", name: "Main" }],
+          calendarMemberships: [
+            { calendarId: "sale", calendar: { name: "sale-ticket" } },
+            { calendarId: "explorer", calendar: { name: "event-explorer" } },
+          ],
+          eventBookmarks: [{ eventId: "bookmarked" }],
+        },
+      ]);
+      m.eventFind.mockResolvedValue([
+        row("mine", "personal", "Main"),
+        row("sale-window", "sale", "sale-ticket"),
+        row("bookmarked", "explorer", "event-explorer"),
+        row("browsed", "explorer", "event-explorer"), // loaded for someone else's bookmark
+      ]);
+
+      expect(await (await call(good)).json()).toMatchObject({ reminders: 3, sent: 3 });
+      const pushed = m.logCreate.mock.calls.map((c) => c[0].data[0].eventId).sort();
+      expect(pushed).toEqual(["bookmarked", "mine", "sale-window"]);
+
+      // The shared query only loads non-Explorer calendars plus bookmarked ids.
+      const where = m.eventFind.mock.calls[0][0].where;
+      expect(where.OR).toEqual([
+        { calendarId: { in: ["personal", "sale"] } },
+        { id: { in: ["bookmarked"] } },
+      ]);
+      expect(where.calendarId.in.sort()).toEqual(["explorer", "personal", "sale"]);
+      expect(m.eventFind.mock.calls[0][0].take).toBe(5000);
+    });
+
+    it("treats the legacy event-reminders calendar as Explorer", async () => {
+      m.userFind.mockResolvedValue([
+        {
+          id: "u1",
+          pushSubscriptions: sub,
+          calendars: [],
+          calendarMemberships: [{ calendarId: "legacy", calendar: { name: "event-reminders" } }],
+          eventBookmarks: [],
+        },
+      ]);
+      expect(await (await call(good)).json()).toMatchObject({ reminders: 0 });
+      // Nothing eligible: no personal/sale calendars and no bookmarks, so no event query at all.
+      expect(m.eventFind).not.toHaveBeenCalled();
+    });
+
+    it("does not push one user's bookmark to another user", async () => {
+      m.userFind.mockResolvedValue([
+        {
+          id: "u1",
+          pushSubscriptions: sub,
+          calendars: [],
+          calendarMemberships: [{ calendarId: "explorer", calendar: { name: "event-explorer" } }],
+          eventBookmarks: [{ eventId: "bookmarked" }],
+        },
+        {
+          id: "u2",
+          pushSubscriptions: sub,
+          calendars: [],
+          calendarMemberships: [{ calendarId: "explorer", calendar: { name: "event-explorer" } }],
+          eventBookmarks: [],
+        },
+      ]);
+      m.eventFind.mockResolvedValue([row("bookmarked", "explorer", "event-explorer")]);
+      expect(await (await call(good)).json()).toMatchObject({ reminders: 1 });
+      expect(m.logCreate).toHaveBeenCalledTimes(1);
+      expect(m.logCreate.mock.calls[0][0].data[0]).toMatchObject({ userId: "u1", eventId: "bookmarked" });
+    });
+
+    it("only fetches bookmarks overlapping the dispatch window", async () => {
+      m.userFind.mockResolvedValue([]);
+      await call(good);
+      const bm = m.userFind.mock.calls[0][0].select.eventBookmarks;
+      expect(bm.where.event.startTime.lt).toEqual(new Date("2026-11-11T02:05:00Z"));
+      expect(bm.where.event.endTime.gt).toEqual(new Date("2026-11-08T13:05:00Z"));
+    });
   });
 });

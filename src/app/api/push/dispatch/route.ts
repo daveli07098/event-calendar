@@ -2,7 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { pushConfigured, sendPush } from "@/lib/push";
-import { buildPayload, dueReminders, type ReminderEvent } from "@/lib/push-reminders";
+import { isExplorerCalendarName } from "@/lib/calendar-names";
+import { buildPayload, dueReminders, reminderEligible, type ReminderEvent } from "@/lib/push-reminders";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -39,8 +40,9 @@ async function pool<T>(items: T[], limit: number, worker: (item: T) => Promise<v
 type UserRow = {
   id: string;
   pushSubscriptions: { endpoint: string; p256dh: string; auth: string }[];
-  calendars: { id: string }[];
-  calendarMemberships: { calendarId: string }[];
+  calendars: { id: string; name: string }[];
+  calendarMemberships: { calendarId: string; calendar: { name: string } }[];
+  eventBookmarks: { eventId: string }[];
 };
 
 async function handle(req: NextRequest) {
@@ -70,8 +72,13 @@ async function handle(req: NextRequest) {
       select: {
         id: true,
         pushSubscriptions: { select: { endpoint: true, p256dh: true, auth: true } },
-        calendars: { where: { isVisible: true }, select: { id: true } },
-        calendarMemberships: { select: { calendarId: true } },
+        calendars: { where: { isVisible: true }, select: { id: true, name: true } },
+        calendarMemberships: { select: { calendarId: true, calendar: { select: { name: true } } } },
+        // Only bookmarks whose event overlaps the dispatch window can be due.
+        eventBookmarks: {
+          where: { event: { startTime: { lt: windowEnd }, endTime: { gt: windowStart } } },
+          select: { eventId: true },
+        },
       },
       orderBy: { id: "asc" },
       take: USER_BATCH,
@@ -82,20 +89,39 @@ async function handle(req: NextRequest) {
     cursor = batch[batch.length - 1].id;
   }
 
-  const calendarIds = new Set<string>();
+  // Per user: every calendar they can see (access), the non-Explorer ones among them
+  // (sale-ticket + personal: always reminded), and their bookmarked event ids.
+  // Explorer events only reach a user through a bookmark.
+  const accessCalendarIds = new Set<string>();
+  const remindCalendarIds = new Set<string>();
+  const bookmarkedEventIds = new Set<string>();
   const userCalendars = new Map<string, Set<string>>();
+  const userBookmarks = new Map<string, Set<string>>();
   for (const u of users) {
-    const ids = new Set<string>([
-      ...u.calendars.map((c) => c.id),
-      ...u.calendarMemberships.map((m) => m.calendarId),
-    ]);
+    const cals = [
+      ...u.calendars.map((c) => ({ id: c.id, name: c.name })),
+      ...u.calendarMemberships.map((m) => ({ id: m.calendarId, name: m.calendar.name })),
+    ];
+    const ids = new Set(cals.map((c) => c.id));
     userCalendars.set(u.id, ids);
-    ids.forEach((id) => calendarIds.add(id));
+    ids.forEach((id) => accessCalendarIds.add(id));
+    for (const c of cals) if (!isExplorerCalendarName(c.name)) remindCalendarIds.add(c.id);
+    const bookmarks = new Set(u.eventBookmarks.map((b) => b.eventId));
+    userBookmarks.set(u.id, bookmarks);
+    bookmarks.forEach((id) => bookmarkedEventIds.add(id));
   }
 
-  const rows = calendarIds.size === 0 ? [] : await prisma.event.findMany({
+  // Shared query: sale/personal calendar events plus any bookmarked event, limited to
+  // calendars some subscribed user can see. Explorer events nobody bookmarked are never
+  // loaded, so they don't eat into MAX_EVENTS.
+  const eligibleWhere = [
+    ...(remindCalendarIds.size ? [{ calendarId: { in: [...remindCalendarIds] } }] : []),
+    ...(bookmarkedEventIds.size ? [{ id: { in: [...bookmarkedEventIds] } }] : []),
+  ];
+  const rows = eligibleWhere.length === 0 ? [] : await prisma.event.findMany({
     where: {
-      calendarId: { in: [...calendarIds] },
+      calendarId: { in: [...accessCalendarIds] },
+      OR: eligibleWhere,
       startTime: { lt: windowEnd },
       endTime: { gt: windowStart },
     },
@@ -143,8 +169,11 @@ async function handle(req: NextRequest) {
   for (const user of users) {
     // An event can sit in several of a user's calendars (owned + membership); dedupe by id.
     const byId = new Map<string, ReminderEvent>();
+    const bookmarks = userBookmarks.get(user.id) ?? new Set<string>();
     for (const calId of userCalendars.get(user.id) ?? []) {
-      for (const e of eventsByCalendar.get(calId) ?? []) byId.set(e.id, e);
+      for (const e of eventsByCalendar.get(calId) ?? []) {
+        if (reminderEligible(e.calendarName, bookmarks.has(e.id))) byId.set(e.id, e);
+      }
     }
     for (const d of dueReminders([...byId.values()], now)) {
       jobs.push({ userId: user.id, subs: user.pushSubscriptions, event: byId.get(d.eventId)!, kind: d.kind, supersededKinds: d.supersededKinds ?? [] });

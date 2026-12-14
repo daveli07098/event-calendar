@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildCalendarFeed } from "@/lib/ics";
+import { EXPLORER_CALENDAR_NAMES } from "@/lib/calendar-names";
 
 const PAST_DAYS = 30;
 const FUTURE_DAYS = 365;
@@ -33,6 +34,12 @@ export async function GET(
           { members: { some: { userId: user.id } } },
         ],
       },
+      // Reminder channels cover sale-ticket + personal calendars and bookmarked events;
+      // Event Explorer events (either name) only appear once the user bookmarks them.
+      OR: [
+        { calendar: { name: { notIn: [...EXPLORER_CALENDAR_NAMES] } } },
+        { bookmarks: { some: { userId: user.id } } },
+      ],
     },
     include: { calendar: { select: { name: true } } },
     orderBy: { startTime: "asc" },

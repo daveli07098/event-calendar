@@ -45,6 +45,18 @@ Deep link format used everywhere (tickets, venues, home, push clicks):
 
 ## Reminder channels
 
+**What gets reminded** (push and the calendar feed, same rule — `reminderEligible` in
+`src/lib/push-reminders.ts`, calendar classes in `src/lib/calendar-names.ts`):
+
+- **Ticket sales** — every event on the `sale-ticket` calendar.
+- **Personal events** — every event on a calendar that is neither `sale-ticket` nor the Event Explorer.
+- **Event Reminder** — events the user bookmarked (`EventBookmark`), on any calendar.
+
+The site-shared **Event Explorer** (`event-explorer`, legacy name `event-reminders`) is for
+browsing: its events are not pushed and not in the feed unless bookmarked. "Event Reminder" is
+a virtual set (the user's bookmarks), not a calendar. Quick-filter category counts come from
+Explorer events only.
+
 | Channel | Timing | Reliability |
 |---|---|---|
 | Calendar feed (VALARM) | sales −1 d, −15 min · timed events −1 d, −1 h · all-day/long: 20:00 day before, 09:00 on the day | Best — the phone's own calendar fires it; feed refreshes ~hourly |
@@ -55,6 +67,20 @@ Deep link format used everywhere (tickets, venues, home, push clicks):
 GitHub disables scheduled workflows after 60 days without repo activity — if push reminders
 stop, re-enable `push-reminders` under the repo's Actions tab.
 The feed token is a secret URL — regenerate it in Settings if it leaks.
+
+### Explorer calendar rename
+
+The Explorer calendar used to be called `event-reminders`. The code treats both names as the
+Explorer (`EXPLORER_CALENDAR_NAMES`) and creates new ones as `event-explorer`, so the database
+rename can happen any time:
+
+```bash
+npx tsx scripts/rename-explorer-calendar.ts          # dry run: calendar id, owner id, event count
+npx tsx scripts/rename-explorer-calendar.ts --apply  # rename; idempotent
+```
+
+If an owner already has both an `event-explorer` and an `event-reminders` calendar, the rename
+leaves two calendars with the same name; lookups prefer the site-shared one.
 
 ## AI providers
 
