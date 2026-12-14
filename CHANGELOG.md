@@ -1,3 +1,17 @@
+## [2026-12-15] — Session: mobile speed, quick filters, multi-day display
+### Added
+- feat(calendar): one-tap quick filter bar for categories and ticket sales, replacing the sidebar Category list ([78a53ba])
+- feat(calendar): multi-day exhibitions show "Oct 30 – Jan 12 · day 47 of 75", tinted bars, clicked-day panel; venue-zone day keys ([8ff96ab])
+### Changed
+- feat(agenda): Upcoming looks 60 days ahead (14 shown, "Show more" for the rest) ([90ce356], [8ff96ab])
+- feat(ai): OpenCode Go cascade deepseek-v4.1-flash → mimo-v2.6-flash → glm-5.3-flash → claude-haiku-5-5 ([c44caef])
+- perf(calendar): FullCalendar, dialogs and World Cup extras load lazily; stable grid props; 3-day week and 2-per-cell month on phones; no drag-select on phones ([c48779a], [c5388b9])
+- perf(shell): one preloaded font, navigation-preload service worker, memoized theme context, loading skeletons, safe-area insets ([db88039])
+- perf(ui): lazy Event Section and Settings panels; 40px touch targets ([815d0cb], [8cea541])
+### Fixed
+- fix(mobile): event dialog no longer raises the keyboard on open, stacked dates, footer fits phones ([8cea541])
+- fix(auth): proxy 307-redirects signed-out page requests (loading.tsx made page redirects stream as 200) ([2450ecc])
+
 ## [2026-10-27] — Session: OpenCode Go AI provider
 ### Added
 - feat(ai): OpenCode Go as the primary text AI provider, Gemini kept for search grounding, images and fallback ([6058b8a])

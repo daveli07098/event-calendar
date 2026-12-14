@@ -17,6 +17,11 @@ Deep link format used everywhere (tickets, venues, home, push clicks):
 
 ## Agenda rules
 
+- Window: `AGENDA_DAYS` (60) in `src/lib/agenda.ts`; Upcoming renders 14 days, then "Show more".
+- Multi-day runs (all-day spans, or timed ≥24h) use `eventDaySpan` / `formatDaySpanLabel`: days are counted in the
+  venue time zone, labels read "Oct 30 – Jan 12 · day 47 of 75". `isLongSpan` (ICS/push) is unchanged.
+- Quick filter bar (`QuickFilterBar.tsx`, localStorage `ec-quick-filter`): sales and categories are disjoint —
+  "Concert" hides concert sale windows unless "Ticket sales" is also on.
 - Ticket sales (`sale-ticket` calendar) get their own "Sales opening" strip for the next 7 days.
 - Events lasting 3+ days (`LONG_EVENT_DAYS`) — fairs, exhibitions, pop-ups — collapse into
   one quiet **Ongoing** row and appear in the day lists only on their start day.
