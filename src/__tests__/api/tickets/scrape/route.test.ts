@@ -237,6 +237,74 @@ describe("POST /api/tickets/scrape — venue-local schema times", () => {
     expect(json.time).toBe("19:00");
     expect(json.sourceTimezone).toBe("+09:00");
   });
+
+  describe("recurring Remix sections (repeat + toThisDay + recurrence.weekday)", () => {
+    function remixSections(sections: Record<string, unknown>[]) {
+      const ctx = {
+        state: { loaderData: { event: { __typename: "Event", name: "Test Live in Hong Kong", sections, ticketing: [] } } },
+      };
+      return `<!DOCTYPE html><html><head><title>Test Live in Hong Kong</title></head><body>
+<script>window.__remixContext = ${JSON.stringify(ctx)};</script></body></html>`;
+    }
+    const slotKeys = (slots: Array<{ date: string; endDate: string | null; time: string | null; endTime: string | null }>) =>
+      slots.map((x) => `${x.date}|${x.endDate}|${x.time}|${x.endTime}`);
+
+    it("expands a Thu-Sun repeat into one run plus a separate single day", async () => {
+      mockHtml.mockReturnValue(remixSections([
+        {
+          startDatetime: "2026-12-24T10:00:00.000Z", endDatetime: "2026-12-24T13:00:00.000Z",
+          repeat: true, toThisDay: "2026-12-27T15:59:59.999Z",
+          recurrence: { type: "custom", weekday: ["thursday", "friday", "saturday", "sunday"] },
+        },
+        { startDatetime: "2026-12-31T10:00:00.000Z", endDatetime: "2026-12-31T13:00:00.000Z" },
+      ]));
+      mockAiResult.mockReturnValue({ title: "Test Live in Hong Kong" });
+
+      const res = await POST(makeReq({ url: TIMABLE_URL }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      expect(slotKeys(json.slots)).toEqual([
+        "2026-12-24|2026-12-27|18:00|21:00",
+        "2026-12-31|null|18:00|21:00",
+      ]);
+    });
+
+    it("keeps weekly Saturday repeats as separate slots", async () => {
+      mockHtml.mockReturnValue(remixSections([{
+        startDatetime: "2027-01-02T10:00:00.000Z", endDatetime: "2027-01-02T13:00:00.000Z",
+        repeat: true, toThisDay: "2027-01-16T15:59:59.999Z",
+        recurrence: { type: "custom", weekday: ["saturday"] },
+      }]));
+      mockAiResult.mockReturnValue({ title: "Test Live in Hong Kong" });
+
+      const res = await POST(makeReq({ url: TIMABLE_URL }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      expect(slotKeys(json.slots)).toEqual([
+        "2027-01-02|null|18:00|21:00",
+        "2027-01-09|null|18:00|21:00",
+        "2027-01-16|null|18:00|21:00",
+      ]);
+    });
+
+    it("treats repeat without toThisDay as a single day", async () => {
+      mockHtml.mockReturnValue(remixSections([{
+        startDatetime: "2026-12-24T10:00:00.000Z", endDatetime: "2026-12-24T13:00:00.000Z",
+        repeat: true, recurrence: { type: "custom", weekday: ["thursday", "friday"] },
+      }]));
+      mockAiResult.mockReturnValue({ title: "Test Live in Hong Kong" });
+
+      const res = await POST(makeReq({ url: TIMABLE_URL }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      expect(json.date).toBe("2026-12-24");
+      expect(json.endDate ?? null).toBeNull();
+      expect(json.slots ?? []).toEqual([]);
+    });
+  });
 });
 
 describe("POST /api/tickets/scrape — duplicate-detection AI similarity model selection", () => {

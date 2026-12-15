@@ -492,11 +492,52 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
     } else {
       const start = utcToLocalStrings(new Date(startIso), tz, startIso);
       const end = endIso ? utcToLocalStrings(new Date(endIso), tz, endIso) : null;
-      concertEvents.push({
-        startDate: `${start.date}T${start.time}`,
-        dateObj: new Date(startIso),
-        raw: end ? { endDate: `${end.date}T${end.time}` } : {},
-      });
+      // Recurring section (repeat + toThisDay [+ recurrence.weekday]): Timable ships ONE
+      // section for the whole run, so expand it to one entry per matching local day.
+      const toThisDay = typeof s.toThisDay === "string" ? s.toThisDay : null;
+      const untilMs = toThisDay ? new Date(toThisDay).getTime() : NaN;
+      if (s.repeat === true && toThisDay && !Number.isNaN(untilMs)) {
+        const DAY_MS = 86_400_000;
+        const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        const rec = isRec(s.recurrence) ? s.recurrence : null;
+        const weekdays = rec && Array.isArray(rec.weekday) ? rec.weekday : [];
+        const allowed = weekdays.length > 0
+          ? new Set(weekdays.filter((w): w is string => typeof w === "string").map((w) => w.toLowerCase()))
+          : null;
+        const untilDate = utcToLocalStrings(new Date(untilMs), tz, toThisDay).date;
+        const startDay = Date.parse(`${start.date}T00:00:00Z`);
+        // An end past local midnight lands on a later day — keep that offset per occurrence.
+        const endOffsetDays = end ? Math.round((Date.parse(`${end.date}T00:00:00Z`) - startDay) / DAY_MS) : 0;
+        let pushed = 0;
+        for (let i = 0; i < 400; i++) {
+          const dayMs = startDay + i * DAY_MS;
+          const day = new Date(dayMs).toISOString().slice(0, 10);
+          if (day > untilDate) break;
+          if (allowed && !allowed.has(WEEKDAYS[new Date(dayMs).getUTCDay()]!)) continue;
+          pushed++;
+          concertEvents.push({
+            startDate: `${day}T${start.time}`,
+            dateObj: new Date(new Date(startIso).getTime() + i * DAY_MS),
+            raw: end
+              ? { endDate: `${new Date(dayMs + endOffsetDays * DAY_MS).toISOString().slice(0, 10)}T${end.time}` }
+              : {},
+          });
+        }
+        if (pushed === 0) {
+          // Weekday filter matched nothing — keep the base section rather than lose the event.
+          concertEvents.push({
+            startDate: `${start.date}T${start.time}`,
+            dateObj: new Date(startIso),
+            raw: end ? { endDate: `${end.date}T${end.time}` } : {},
+          });
+        }
+      } else {
+        concertEvents.push({
+          startDate: `${start.date}T${start.time}`,
+          dateObj: new Date(startIso),
+          raw: end ? { endDate: `${end.date}T${end.time}` } : {},
+        });
+      }
     }
     // First section with a venue wins (single-venue events repeat the same one).
     if (!venue) {
