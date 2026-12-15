@@ -2,6 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { TicketSection } from "@/components/tickets/TicketSection";
 
+// The World Cup tab is only rendered while the feature is on.
+vi.mock("@/lib/features", () => ({ WORLDCUP_ENABLED: true }));
+
 // vi.mock must live in this file so Vitest hoists it above the sonner import below.
 vi.mock("sonner", () => ({
   toast: {

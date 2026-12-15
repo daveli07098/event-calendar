@@ -45,6 +45,13 @@ function applyTheme(theme: Theme, isDark: boolean) {
   applyThemeToDocument(theme, isDark, EVENT_THEMES, ACCENT_COLORS, RADIUS_VALUES, FONT_OPTIONS);
 }
 
+// A stored/server theme may reference an event theme that is no longer available
+// (e.g. "worldcup" while WORLDCUP_ENABLED is false) — fall back to no event skin.
+function sanitizeTheme(t: Theme): Theme {
+  if (t.eventTheme && !EVENT_THEMES[t.eventTheme]) return { ...t, eventTheme: null };
+  return t;
+}
+
 function themeEquals(a: Theme, b: Theme): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Theme>;
   for (const k of keys) if (a[k] !== b[k]) return false;
@@ -77,7 +84,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     let stored: Theme = DEFAULT_THEME;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) stored = { ...DEFAULT_THEME, ...(JSON.parse(raw) as Partial<Theme>) };
+      if (raw) stored = sanitizeTheme({ ...DEFAULT_THEME, ...(JSON.parse(raw) as Partial<Theme>) });
     } catch {
       // ignore parse errors
     }
@@ -93,7 +100,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         // their change wins — don't overwrite it with the (now stale) server value.
         if (userEditedRef.current) return;
         if (data?.theme && typeof data.theme === "object") {
-          const serverTheme: Theme = { ...DEFAULT_THEME, ...(data.theme as Partial<Theme>) };
+          const serverTheme: Theme = sanitizeTheme({ ...DEFAULT_THEME, ...(data.theme as Partial<Theme>) });
           // Skip when identical to what the cached theme already applied.
           setThemeState((prev) => {
             if (themeEquals(prev, serverTheme)) return prev;

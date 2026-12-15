@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { prisma } from "@/lib/prisma";
 import { refreshWorldCupScores } from "@/lib/worldcup-refresh";
 
@@ -32,6 +33,8 @@ async function resolveTargetUid(): Promise<string | null> {
 }
 
 export async function GET(req: NextRequest) {
+  // Feature switched off: skip before any DB / Gemini work (the daily Vercel cron still fires).
+  if (!WORLDCUP_ENABLED) return NextResponse.json({ skipped: "worldcup disabled" });
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 500 });

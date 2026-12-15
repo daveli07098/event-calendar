@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { BANNER_PRESETS, DEFAULT_BANNER_PRESET } from "@/lib/banner";
 import { useBannerConfig } from "@/lib/use-banner-config";
 import dynamic from "next/dynamic";
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { isInTournamentWindow } from "@/lib/use-worldcup-matches";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +26,8 @@ export function SiteBanner() {
   const [imageFailed, setImageFailed] = useState(false);
 
   if (!hydrated || !config.enabled || dismissed) return null;
+  // A saved World Cup banner stays hidden while the feature is switched off.
+  if (!WORLDCUP_ENABLED && config.preset === "worldcup") return null;
 
   const preset = BANNER_PRESETS[config.preset] ?? BANNER_PRESETS[DEFAULT_BANNER_PRESET];
   const gradient = preset.gradient;

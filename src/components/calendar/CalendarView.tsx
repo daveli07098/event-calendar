@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import type FullCalendar from "@fullcalendar/react";
@@ -251,7 +252,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   const calendarRef = useRef<FullCalendar>(null);
   const [isMobile, setIsMobile] = useState(false);
   const { theme } = useTheme();
-  const worldCupActive = theme.eventTheme === "worldcup";
+  const worldCupActive = WORLDCUP_ENABLED && theme.eventTheme === "worldcup";
 
   // Expose gotoDate to parent on mount. When the Upcoming agenda is showing
   // (no FullCalendar mounted) jump to the month view on that date instead.

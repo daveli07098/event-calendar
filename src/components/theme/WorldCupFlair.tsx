@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
 import { isInTournamentWindow, useWorldCupMatches } from "@/lib/use-worldcup-matches";
@@ -20,7 +21,7 @@ const BUNTING_COLORS = [
  */
 export function FlagBunting() {
   const { theme } = useTheme();
-  if (theme.eventTheme !== "worldcup") return null;
+  if (!WORLDCUP_ENABLED || theme.eventTheme !== "worldcup") return null;
   return (
     <div className="ec-bunting" aria-hidden="true">
       {Array.from({ length: 60 }).map((_, i) => (
@@ -53,7 +54,7 @@ function shortCountdown(ms: number): string {
  */
 export function WorldCupTabFlair() {
   const { theme } = useTheme();
-  const active = theme.eventTheme === "worldcup";
+  const active = WORLDCUP_ENABLED && theme.eventTheme === "worldcup";
   const { matches } = useWorldCupMatches(active && isInTournamentWindow());
   const [nowMs, setNowMs] = useState(() => Date.now());
 

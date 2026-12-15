@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useState, useEffect } from "react";
 import { RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -75,7 +76,9 @@ export function BannerSettings() {
       <div>
         <p className="text-sm font-medium mb-2">Preset</p>
         <div className="flex flex-wrap gap-2">
-          {Object.values(BANNER_PRESETS).map((p) => (
+          {Object.values(BANNER_PRESETS)
+            .filter((p) => WORLDCUP_ENABLED || p.id !== "worldcup")
+            .map((p) => (
             <button
               key={p.id}
               onClick={() => applyPreset(p.id)}

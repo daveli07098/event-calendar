@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
 import { isWorldCupEvent, buildGroups } from "@/lib/worldcup";
@@ -80,7 +81,7 @@ export function TeamSelect({
  */
 export function TeamPicker() {
   const { theme, setTheme } = useTheme();
-  const isWorldCup = theme.eventTheme === "worldcup";
+  const isWorldCup = WORLDCUP_ENABLED && theme.eventTheme === "worldcup";
   const { teams } = useWorldCupTeams(isWorldCup);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<string>("");

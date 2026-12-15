@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   Dialog,
@@ -1254,7 +1255,7 @@ export function EventModal({
               </Button>
             )}
             {/* Update Teams button — only shown for World Cup knockout events */}
-            {event && !readOnly && event.description?.includes("World Cup Match ID:") && (
+            {WORLDCUP_ENABLED && event && !readOnly && event.description?.includes("World Cup Match ID:") && (
               <Button
                 type="button"
                 variant="outline"

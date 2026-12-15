@@ -14,6 +14,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
+
 export interface EventTheme {
   id: string;
   /** Human-readable name shown in the switcher / settings. */
@@ -33,7 +35,7 @@ export interface EventTheme {
   bannerPreset?: string;
 }
 
-export const EVENT_THEMES: Record<string, EventTheme> = {
+const ALL_EVENT_THEMES: Record<string, EventTheme> = {
   worldcup: {
     id: "worldcup",
     label: "World Cup",
@@ -50,8 +52,18 @@ export const EVENT_THEMES: Record<string, EventTheme> = {
   },
 };
 
+/**
+ * Themes that are actually available. The World Cup skin is omitted while
+ * WORLDCUP_ENABLED is false, so a stored `eventTheme: "worldcup"` resolves to
+ * no theme (boot script, ThemeContext and getEventTheme all fall back to the
+ * plain accent).
+ */
+export const EVENT_THEMES: Record<string, EventTheme> = Object.fromEntries(
+  Object.entries(ALL_EVENT_THEMES).filter(([id]) => id !== "worldcup" || WORLDCUP_ENABLED),
+);
+
 /** Stable display order for the switcher / settings list. */
-export const EVENT_THEME_ORDER: string[] = ["worldcup"];
+export const EVENT_THEME_ORDER: string[] = WORLDCUP_ENABLED ? ["worldcup"] : [];
 
 export function getEventTheme(id: string | null | undefined): EventTheme | null {
   if (!id) return null;

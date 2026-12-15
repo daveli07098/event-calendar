@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
 import { getEventTheme } from "@/lib/event-themes";
@@ -237,7 +238,7 @@ export function FootballMascot() {
   // Supporting friends: "in" while rallying, "out" for the flash-fade, then hidden.
   const [friendsPhase, setFriendsPhase] = useState<"hidden" | "in" | "out">("hidden");
 
-  const active = getEventTheme(theme.eventTheme)?.id === "worldcup";
+  const active = WORLDCUP_ENABLED && getEventTheme(theme.eventTheme)?.id === "worldcup";
 
   // The mascot wears the kit of the team the user supports (or a default red).
   const kit = getTeamKit(theme.favouriteTeam);

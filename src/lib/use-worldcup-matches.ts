@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useEffect, useState } from "react";
 import {
   isWorldCupEvent,
@@ -97,7 +98,7 @@ export function useWorldCupMatches(enabled: boolean): {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (!enabled || loaded) return;
+    if (!WORLDCUP_ENABLED || !enabled || loaded) return;
     let cancelled = false;
     loadFixtures().then((fixtures) => {
       if (cancelled) return;

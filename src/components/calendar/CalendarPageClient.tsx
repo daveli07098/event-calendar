@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useTheme } from "@/context/ThemeContext";
@@ -79,7 +80,7 @@ export function CalendarPageClient({
 }: CalendarPageClientProps) {
   const [calendars, setCalendars] = useState<CalendarType[]>(initialCalendars);
   const { theme } = useTheme();
-  const worldCupTheme = theme.eventTheme === "worldcup";
+  const worldCupTheme = WORLDCUP_ENABLED && theme.eventTheme === "worldcup";
   const [addCalendarOpen, setAddCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   // Dialogs mount on first open and then stay mounted so close animations run.

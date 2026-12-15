@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { Monitor, Moon, Sun, Check } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import {
@@ -32,7 +33,7 @@ const DENSITIES: { value: ThemeDensity; label: string; desc: string }[] = [
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme();
-  const { teams } = useWorldCupTeams(theme.eventTheme === "worldcup");
+  const { teams } = useWorldCupTeams(WORLDCUP_ENABLED && theme.eventTheme === "worldcup");
 
   return (
     <div className="space-y-6">
@@ -103,7 +104,7 @@ export function AppearanceSettings() {
         </div>
 
         {/* Favourite team — the mascot wears this team's kit (World Cup only) */}
-        {theme.eventTheme === "worldcup" && (
+        {WORLDCUP_ENABLED && theme.eventTheme === "worldcup" && (
           <div className="mt-3 max-w-xs">
             <p className="text-xs text-muted-foreground mb-1.5">
               Team you support — the pitch mascot wears their kit.

@@ -1,5 +1,6 @@
 "use client";
 
+import { WORLDCUP_ENABLED } from "@/lib/features";
 import { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -200,7 +201,7 @@ export function TicketSection() {
   // back/forward, since useSearchParams re-renders with the new query string.
   useEffect(() => {
     const s = searchParams.get("section");
-    if (s === "worldcup" || s === "venues" || s === "classify" || s === "discounts" || s === "import") {
+    if ((s === "worldcup" && WORLDCUP_ENABLED) || s === "venues" || s === "classify" || s === "discounts" || s === "import") {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing URL → state on mount/back-forward
       setSection(s);
     }
@@ -889,6 +890,7 @@ export function TicketSection() {
             <MapPin className="size-4 shrink-0" />
             Venues
           </button>
+          {WORLDCUP_ENABLED && (
           <button
             onClick={() => handleSectionChange("worldcup")}
             aria-current={section === "worldcup" ? "page" : undefined}
@@ -912,6 +914,7 @@ export function TicketSection() {
               </span>
             )}
           </button>
+          )}
           </nav>
           {/* Right-edge fade hinting there are more tabs to scroll to on mobile;
               hidden once scrolled to the end, and not rendered at all on md+
@@ -929,7 +932,7 @@ export function TicketSection() {
         <div className="flex-1 overflow-auto">
           {section === "venues" ? (
             <VenueSection />
-          ) : section === "worldcup" ? (
+          ) : section === "worldcup" && WORLDCUP_ENABLED ? (
             <WorldCupSection onQuotaUpdate={(q) => setQuota(q)} />
           ) : section === "discounts" ? (
             <DiscountSection onQuotaUpdate={(q) => setQuota(q)} />

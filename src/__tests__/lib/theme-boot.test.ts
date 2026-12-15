@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { applyThemeToDocument, buildThemeBootScript } from "@/lib/theme-boot";
 import { ACCENT_COLORS, DEFAULT_THEME, FONT_OPTIONS, RADIUS_VALUES, STORAGE_KEY, type Theme } from "@/lib/theme";
 import { EVENT_THEMES } from "@/lib/event-themes";
+
+// The World Cup event theme only exists while the feature is on.
+vi.mock("@/lib/features", () => ({ WORLDCUP_ENABLED: true }));
 
 /**
  * These tests exercise the FOUC-prevention boot script end-to-end: instead of
