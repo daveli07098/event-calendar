@@ -95,6 +95,9 @@ interface DiffResult {
   storedTime: string | null;
   storedVenue: string | null;
   storedSaleWindows: Array<{ label: string; date: string; time: string }>;
+  eventCalendarId?: string | null;
+  /** Scraped performance nights not yet in the calendar (consecutive nights merged into runs). */
+  missingSlots?: EventSlot[];
 }
 
 type Status = "idle" | "scraping" | "checking" | "scraped" | "diff" | "adding" | "updating" | "done" | "error";
@@ -264,6 +267,8 @@ export function TicketSection() {
   const [calendarOptions, setCalendarOptions] = useState<{ eventReminders: import('@/app/api/tickets/calendars/route').TicketCalendarOption[]; saleTicket: import('@/app/api/tickets/calendars/route').TicketCalendarOption[] } | null>(null);
   const [selectedEventCalId, setSelectedEventCalId] = useState<string | null>(null);
   const [selectedSaleCalId, setSelectedSaleCalId] = useState<string | null>(null);
+  const [selectedMissing, setSelectedMissing] = useState<Set<number>>(new Set());
+  const [addingMissing, setAddingMissing] = useState(false);
   const [merging, setMerging] = useState(false);
   // Merge mode: when user ticks "merge into existing", this holds the target event id
   const [mergeTarget, setMergeTarget] = useState<string | null>(null);
@@ -412,6 +417,7 @@ export function TicketSection() {
         if (diffRes.ok) {
           const diff: DiffResult = await diffRes.json();
           setDiffResult(diff);
+          setSelectedMissing(new Set((diff.missingSlots ?? []).map((_, i) => i)));
           if (diff.hasExisting && diff.hasChanges) {
             setSelectedFields(new Set(diff.changes.map((c) => c.field)));
             setStatus("diff");
@@ -649,6 +655,89 @@ export function TicketSection() {
     }
   };
 
+  // Add only the performance nights the diff found missing, into the same calendar
+  // as the existing event. Sale-window events already exist, so they are stripped.
+  const handleAddMissingSlots = async () => {
+    if (!ticket || !diffResult?.missingSlots?.length) return;
+    const toAdd = diffResult.missingSlots.filter((_, i) => selectedMissing.has(i));
+    if (toAdd.length === 0) return;
+    setAddingMissing(true);
+    try {
+      let calName = EXPLORER_CALENDAR_NAME;
+      for (const [i, slot] of toAdd.entries()) {
+        const res = await fetch("/api/tickets/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ticket: {
+              ...ticket,
+              date: slot.date,
+              time: slot.time ?? ticket.time,
+              endDate: slot.endDate,
+              endTime: slot.endTime,
+              saleDates: null,
+              saleDate: null,
+              saleFirstDate: null,
+            },
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+            ...(diffResult.eventCalendarId ? { targetCalendarId: diffResult.eventCalendarId } : {}),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          toast.error(data.error ?? "Failed to add event");
+          return;
+        }
+        calName = data.calendarName ?? calName;
+        if (i === 0 && data.eventId) setAddedEvent({ id: data.eventId, start: data.start });
+      }
+      setAddedCalendarName(calendarDisplayName(calName));
+      setStatus("done");
+      toast.success(`${toAdd.length} performance${toAdd.length > 1 ? "s" : ""} added to "${calendarDisplayName(calName)}"!`);
+    } catch {
+      toast.error("Network error — please try again");
+    } finally {
+      setAddingMissing(false);
+    }
+  };
+
+  const missingSlotsPanel = diffResult?.missingSlots?.length ? (
+    <div className="space-y-2" data-testid="missing-slots">
+      <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
+        {diffResult.missingSlots.length} performance{diffResult.missingSlots.length > 1 ? "s" : ""} not in your calendar yet
+      </p>
+      <div className="space-y-1.5">
+        {diffResult.missingSlots.map((slot, i) => (
+          <label
+            key={i}
+            className={`flex items-center gap-2.5 cursor-pointer rounded-md border px-3 py-2 text-sm transition-colors ${
+              selectedMissing.has(i) ? "border-primary/50 bg-primary/5" : "border-border hover:bg-muted/40"
+            }`}
+          >
+            <Checkbox
+              checked={selectedMissing.has(i)}
+              onCheckedChange={(checked) =>
+                setSelectedMissing((prev) => {
+                  const next = new Set(prev);
+                  if (checked) next.add(i); else next.delete(i);
+                  return next;
+                })
+              }
+            />
+            <span>
+              {dateRange(slot.date, slot.endDate)}
+              {slot.time ? ` · ${slot.time}${slot.endTime ? `–${slot.endTime}` : ""}` : ""}
+            </span>
+          </label>
+        ))}
+      </div>
+      <Button size="sm" onClick={handleAddMissingSlots} disabled={selectedMissing.size === 0 || addingMissing}>
+        {addingMissing ? <Loader2 className="size-4 mr-2 animate-spin" /> : null}
+        Add {selectedMissing.size} missing
+      </Button>
+    </div>
+  ) : null;
+
   const handleApplyUpdates = async () => {
     if (!ticket || !diffResult?.eventId || selectedFields.size === 0) return;
     setStatus("updating");
@@ -703,6 +792,8 @@ export function TicketSection() {
     setEditCategory("");
     setSlots([]);
     setSelectedSlots(new Set());
+    setSelectedMissing(new Set());
+    setAddingMissing(false);
     setVenueRuns([]);
     setSelectedVenueRuns(new Set());
     setCalendarOptions(null);
@@ -1329,6 +1420,7 @@ export function TicketSection() {
                 </div>
               )}
               <DiffTable changes={diffResult.changes} selected={selectedFields} onToggle={toggleField} />
+              {missingSlotsPanel}
 
               <div className="flex gap-3 text-xs text-muted-foreground">
                 <button onClick={() => setSelectedFields(new Set(diffResult.changes.map((c) => c.field)))} className="text-primary hover:underline">
@@ -1362,8 +1454,9 @@ export function TicketSection() {
             <CardContent className="space-y-3 pt-4 pb-4">
               <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
                 <CheckCircle2 className="size-4 shrink-0" />
-                Already in your calendar — up to date
+                {missingSlotsPanel ? "Already in your calendar — some performances are missing" : "Already in your calendar — up to date"}
               </div>
+              {missingSlotsPanel}
               {ticket.imageUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={ticket.imageUrl} alt={ticket.title} className="w-full h-28 object-cover rounded-md" />

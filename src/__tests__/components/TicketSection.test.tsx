@@ -253,6 +253,40 @@ describe("TicketSection — venue seat-map hint", () => {
     expect(screen.queryByText(/seat map available/i)).not.toBeInTheDocument();
   });
 
+  it("shows missing performances instead of 'up to date' and adds only those to the existing calendar", async () => {
+    const missing = { date: "2026-12-25", endDate: "2026-12-27", time: "18:00", endTime: "21:00", label: "Dec 24–27" };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/tickets/scrape" && init?.method === "POST") return okJson(scrapedTicket("Venue"));
+      if (url === "/api/tickets/diff" && init?.method === "POST") {
+        return okJson({ ...upToDateDiff("Venue"), eventCalendarId: "cal-9", missingSlots: [missing] });
+      }
+      if (url === "/api/tickets/add" && init?.method === "POST") {
+        return okJson({ eventId: "new-1", calendarName: "event-explorer", start: "2026-12-25T10:00:00.000Z" });
+      }
+      return okJson({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TicketSection />);
+    fireEvent.change(screen.getByPlaceholderText(/timable\.com/i), { target: { value: TEST_URL } });
+    fireEvent.click(screen.getByRole("button", { name: /^scan$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 performance not in your calendar yet/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/— up to date/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/2026-12-25 – 2026-12-27 · 18:00–21:00/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /add 1 missing/i }));
+
+    await waitFor(() => expect(screen.getByText(/saved to/i)).toBeInTheDocument());
+    const addCalls = fetchMock.mock.calls.filter(([u]) => u === "/api/tickets/add");
+    expect(addCalls).toHaveLength(1);
+    const body = JSON.parse((addCalls[0][1] as RequestInit).body as string);
+    expect(body.targetCalendarId).toBe("cal-9");
+    expect(body.ticket).toMatchObject({ date: "2026-12-25", endDate: "2026-12-27", time: "18:00", endTime: "21:00", saleDates: null });
+  });
+
   /** No existing event for this URL — routes the scan to the editable "Review &
    * adjust before adding" card, whose Venue field is a plain textbox. */
   const newEventDiff = {

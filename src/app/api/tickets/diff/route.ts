@@ -21,6 +21,16 @@ interface ScrapedTicket {
   sourceUrl: string;
   category?: string | null;
   sourceTimezone?: string | null; // ±HH:MM offset from scrape route (e.g. "+09:00" for JST)
+  slots?: Array<TicketSlot> | null;
+}
+
+/** Performance slot as emitted by the scrape route and accepted by the add flow. */
+export interface TicketSlot {
+  date: string;
+  endDate: string | null;
+  time: string | null;
+  endTime: string | null;
+  label: string;
 }
 
 export interface FieldChange {
@@ -47,6 +57,10 @@ export interface DiffResult {
   storedVenue: string | null;
   /** All stored sale window events for this ticket, for display in diff context panel */
   storedSaleWindows: Array<{ label: string; date: string; time: string }>;
+  /** Calendar holding the existing event — target for adding missing slots. */
+  eventCalendarId?: string | null;
+  /** Scraped performance nights with no matching event yet (consecutive nights merged into runs). */
+  missingSlots?: TicketSlot[];
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +151,51 @@ function normDate(d: string | null): string | null {
   return iso ?? d.trim();
 }
 
+const DAY_MS = 86_400_000;
+const MAX_RUN_NIGHTS = 400;
+
+/** Expand an inclusive YYYY-MM-DD range into its dates. */
+function expandDates(start: string, end: string | null): string[] {
+  const s = Date.parse(`${start}T00:00:00Z`);
+  const e = end ? Date.parse(`${end}T00:00:00Z`) : s;
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return Number.isNaN(s) ? [] : [start];
+  const out: string[] = [];
+  for (let t = s; t <= e && out.length < MAX_RUN_NIGHTS; t += DAY_MS) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+/**
+ * Scraped slots minus the nights already covered by existing events. Missing
+ * nights of one slot are merged back into consecutive runs (same time/endTime/label).
+ */
+function computeMissingSlots(slots: TicketSlot[], covered: Set<string>): TicketSlot[] {
+  const missing: TicketSlot[] = [];
+  for (const slot of slots) {
+    const slotDate = normDate(slot.date);
+    if (!slotDate) continue;
+    const nights = expandDates(slotDate, normDate(slot.endDate)).filter((d) => !covered.has(d));
+    let runStart: string | null = null;
+    let prev: string | null = null;
+    const flush = () => {
+      if (!runStart || !prev) return;
+      missing.push({ ...slot, date: runStart, endDate: prev === runStart ? null : prev });
+    };
+    for (const d of nights) {
+      if (prev && Date.parse(`${d}T00:00:00Z`) - Date.parse(`${prev}T00:00:00Z`) === DAY_MS) {
+        prev = d;
+      } else {
+        flush();
+        runStart = d;
+        prev = d;
+      }
+    }
+    flush();
+  }
+  return missing;
+}
+
 /** Join array nicely for display / comparison */
 const join = (arr: string[] | null) => arr?.join(" / ") ?? null;
 
@@ -176,6 +235,7 @@ export async function POST(req: NextRequest) {
       hasExisting: false, hasChanges: false, eventId: null,
       saleEventIds: {}, saleEventId: null, presaleEventId: null,
       changes: [], storedDate: null, storedTime: null, storedVenue: null, storedSaleWindows: [],
+      eventCalendarId: null, missingSlots: [],
     });
   }
 
@@ -203,12 +263,14 @@ export async function POST(req: NextRequest) {
       hasExisting: false, hasChanges: false, eventId: null,
       saleEventIds: {}, saleEventId: null, presaleEventId: null,
       changes: [], storedDate: null, storedTime: null, storedVenue: null, storedSaleWindows: [],
+      eventCalendarId: null, missingSlots: [],
     });
   }
 
   // Separate main event vs sale events (all of them)
   const allSaleEvents = matchingEvents.filter((e) => e.calendar.name === "sale-ticket");
-  const mainEvent = matchingEvents.find((e) => e.calendar.name !== "sale-ticket") ?? matchingEvents[0];
+  const performanceEvents = matchingEvents.filter((e) => e.calendar.name !== "sale-ticket");
+  const firstPerformance = performanceEvents[0] ?? matchingEvents[0];
 
   // Build label → event map for ALL sale windows
   const saleEventIds: Record<string, string> = {};
@@ -222,7 +284,6 @@ export async function POST(req: NextRequest) {
   const presaleEvent = allSaleEvents.find((e) => e.title.includes("Fan Presale")) ?? null;
 
   // Parse stored fields
-  const stored = parseStored(mainEvent.description);
   const storedSale = parseStored(saleEvent?.description ?? null);
   const storedPresale = parseStored(presaleEvent?.description ?? null);
 
@@ -235,6 +296,13 @@ export async function POST(req: NextRequest) {
       ticket.date ? new Date(`${ticket.date}T12:00:00Z`) : undefined,
       { title: ticket.title, location: ticket.location },
     );
+
+  // With several performance events (one per slot), compare the main-event
+  // fields against the one on the scraped primary date rather than an arbitrary row.
+  const primaryDate = normDate(ticket.date);
+  const mainEvent = performanceEvents.find((e) => utcToLocal(e.startTime, tzOffsetMinutes, sourceTimezone).date === primaryDate)
+    ?? firstPerformance;
+  const stored = parseStored(mainEvent.description);
 
   // Convert stored UTC timestamp to user-local date/time for comparison
   const localStart = utcToLocal(mainEvent.startTime, tzOffsetMinutes, sourceTimezone);
@@ -330,6 +398,18 @@ export async function POST(req: NextRequest) {
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 
+  // --- Performance slots: nights in the scrape that no existing event covers ---
+  let missingSlots: TicketSlot[] = [];
+  if (ticket.slots && ticket.slots.length > 1) {
+    const covered = new Set<string>();
+    for (const e of performanceEvents) {
+      const from = utcToLocal(e.startTime, tzOffsetMinutes, sourceTimezone).date;
+      const to = e.endTime ? utcToLocal(e.endTime, tzOffsetMinutes, sourceTimezone).date : from;
+      for (const d of expandDates(from, to)) covered.add(d);
+    }
+    missingSlots = computeMissingSlots(ticket.slots, covered);
+  }
+
   return NextResponse.json<DiffResult>({
     hasExisting: true,
     hasChanges: changes.length > 0,
@@ -342,5 +422,7 @@ export async function POST(req: NextRequest) {
     storedTime: localStart.time,
     storedVenue: stored.venue ?? null,
     storedSaleWindows,
+    eventCalendarId: mainEvent.calendarId,
+    missingSlots,
   });
 }

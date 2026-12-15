@@ -136,3 +136,60 @@ describe("POST /api/tickets/diff — venue-timezone-aware comparison", () => {
     expect(json.hasChanges).toBe(false);
   });
 });
+
+describe("POST /api/tickets/diff — missing performance slots", () => {
+  const slotTicket = {
+    ...baseTicket,
+    date: "2026-12-24",
+    time: "18:00",
+    sourceTimezone: "+08:00" as string | null,
+    slots: [
+      { date: "2026-12-24", endDate: "2026-12-27", time: "18:00", endTime: "21:00", label: "Dec 24–27" },
+      { date: "2026-12-31", endDate: null, time: "18:00", endTime: "21:00", label: "Dec 31" },
+    ],
+  };
+
+  /** One stored performance event, 18:00–21:00 HKT on the given day (+08:00 → 10:00Z–13:00Z). */
+  function perfEvent(id: string, day: string, endDay = day) {
+    return {
+      ...mockEvent({
+        id,
+        calendarId: "cal-1",
+        startTime: new Date(`${day}T10:00:00.000Z`),
+        endTime: new Date(`${endDay}T13:00:00.000Z`),
+        description: `A great show\n\nTicket URL: ${TICKET_URL}`,
+      }),
+      calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+    prismaMock.calendar.findMany.mockResolvedValue([mockCalendar({ id: "cal-1", name: "event-explorer" })]);
+  });
+
+  it("reports the nights missing from a run when only Dec 24 and Dec 31 were added", async () => {
+    prismaMock.event.findMany.mockResolvedValue([
+      perfEvent("evt-24", "2026-12-24"),
+      perfEvent("evt-31", "2026-12-31"),
+    ]);
+    const res = await POST(makeReq({ url: TICKET_URL, ticket: slotTicket, tzOffsetMinutes: -480 }));
+    const json = await res.json();
+    expect(json.hasExisting).toBe(true);
+    expect(json.eventCalendarId).toBe("cal-1");
+    expect(json.missingSlots).toEqual([
+      { date: "2026-12-25", endDate: "2026-12-27", time: "18:00", endTime: "21:00", label: "Dec 24–27" },
+    ]);
+  });
+
+  it("returns no missing slots when every night is already covered", async () => {
+    prismaMock.event.findMany.mockResolvedValue([
+      perfEvent("evt-run", "2026-12-24", "2026-12-27"),
+      perfEvent("evt-31", "2026-12-31"),
+    ]);
+    const res = await POST(makeReq({ url: TICKET_URL, ticket: slotTicket, tzOffsetMinutes: -480 }));
+    const json = await res.json();
+    expect(json.missingSlots).toEqual([]);
+  });
+});
