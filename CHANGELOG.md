@@ -1,3 +1,16 @@
+## [2026-12-15] — Session: Event Explorer, Event Reminder, scheduled visits
+### Added
+- feat(events): "Schedule my visit" on multi-day events; the visit links back to its period via `Event.sourceEventId` ([26827c0])
+- feat(home): Ticket sales, Reminders and Personal sections plus a "This week in Explorer" strip ([3d3ca84])
+- feat(calendar): virtual 🔔 Event Reminder toggle shows bookmarks regardless of filters; visits hide their period ([26f3286])
+### Changed
+- feat(reminders): `event-reminders` renamed `event-explorer` (live DB renamed via `scripts/rename-explorer-calendar.ts --apply`); push and ICS only cover sales, personal and bookmarked events ([683a3d7])
+- feat(reminders): a scheduled visit replaces its period event in push and the phone feed ([44c3acf])
+### Fixed
+- fix(home): Explorer strip no longer widens the phone layout to 786px ([0cf1667])
+### Maintenance
+- Migration `20261215000000_event_visit_source` applied to production; deployed to Vercel production
+
 ## [2026-12-15] — Session: mobile speed, quick filters, multi-day display
 ### Added
 - feat(calendar): one-tap quick filter bar for categories and ticket sales, replacing the sidebar Category list ([78a53ba])
