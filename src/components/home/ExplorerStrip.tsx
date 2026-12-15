@@ -29,7 +29,8 @@ export function ExplorerStrip({
         </Link>
       }
     >
-      <ul className="-mx-3 flex snap-x gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
+      {/* contain:inline-size stops the sideways-scrolling cards from widening the phone layout viewport (Chrome sized Home to 786px on a 384px screen). */}
+      <ul className="-mx-3 flex snap-x [contain:inline-size] gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
         {items.map(({ e, date }) => (
           <li key={e.id} data-testid="explorer-card" className="w-44 shrink-0 snap-start sm:w-auto">
             <button
