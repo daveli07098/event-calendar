@@ -44,6 +44,8 @@ export interface OpenCodeChatOptions {
   feature: string;
   /** Override the model cascade (defaults to openCodeModels()). */
   models?: string[];
+  /** Optional inline image (sent as an OpenAI-style image_url data URL). Images only, not PDF. */
+  image?: { mimeType: string; base64: string };
 }
 
 export interface OpenCodeChatResult {
@@ -96,7 +98,15 @@ async function attempt(
 ): Promise<Attempt> {
   const messages = [
     ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-    { role: "user", content: opts.prompt },
+    {
+      role: "user",
+      content: opts.image
+        ? [
+            { type: "text", text: opts.prompt },
+            { type: "image_url", image_url: { url: `data:${opts.image.mimeType};base64,${opts.image.base64}` } },
+          ]
+        : opts.prompt,
+    },
   ];
   try {
     const res = await fetch(chatEndpoint(), {

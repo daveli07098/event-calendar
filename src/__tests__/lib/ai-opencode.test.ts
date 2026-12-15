@@ -166,3 +166,57 @@ describe("opencode provider", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("OpenCode vision (seating-plan images)", () => {
+  const fetchMock = vi.fn();
+  const image = { mimeType: "image/png", base64: "iVBORw0KGgo=" };
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("OPENCODE_API_KEY", "oc-test-key");
+    vi.stubEnv("OPENCODE_VISION_MODELS", "");
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("GITHUB_TOKEN", "");
+    resetOpenCodeStateForTests();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("openCodeChat sends the image as an image_url data URL part", async () => {
+    fetchMock.mockResolvedValue(ok("{}"));
+    await openCodeChat({ prompt: "read it", feature: "t", models: ["glm-5.3-flash"], image });
+    const msg = (bodyOf(fetchMock.mock.calls[0][1]).messages as Array<{ content: unknown }>)[0];
+    expect(msg.content).toEqual([
+      { type: "text", text: "read it" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+    ]);
+  });
+
+  it("aiExtractJsonFromImage tries the OpenCode vision models first", async () => {
+    const { aiExtractJsonFromImage, hasVisionProvider } = await import("@/lib/ai/client");
+    expect(hasVisionProvider()).toBe(true);
+    fetchMock.mockResolvedValue(ok('{"sections":[1]}'));
+    const r = await aiExtractJsonFromImage("p", image);
+    expect(r.provider).toBe("opencode:glm-5.3-flash");
+    expect(r.data).toEqual({ sections: [1] });
+    expect(bodyOf(fetchMock.mock.calls[0][1]).model).toBe("glm-5.3-flash");
+  });
+
+  it("treats a non-JSON OpenCode answer as a miss and falls through", async () => {
+    const { aiExtractJsonFromImage } = await import("@/lib/ai/client");
+    fetchMock.mockResolvedValue(ok("I cannot see the image."));
+    await expect(aiExtractJsonFromImage("p", image)).rejects.toThrow(/No AI provider configured for image/);
+  });
+
+  it("never sends a PDF to OpenCode", async () => {
+    const { aiExtractJsonFromImage } = await import("@/lib/ai/client");
+    await expect(aiExtractJsonFromImage("p", { mimeType: "application/pdf", base64: "JVBERi0=" })).rejects.toThrow(/PDF/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

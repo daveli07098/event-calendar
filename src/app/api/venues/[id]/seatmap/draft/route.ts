@@ -102,7 +102,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // so up front (503, no quota touched) instead of a generic 502 from the cascade.
     if (!hasVisionProvider()) {
       return NextResponse.json(
-        { error: "Image reading needs GEMINI_API_KEY or GITHUB_TOKEN (OpenCode is text-only here)" },
+        { error: "Image reading needs OPENCODE_API_KEY, GEMINI_API_KEY or GITHUB_TOKEN" },
         { status: 503 }
       );
     }

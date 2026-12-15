@@ -101,11 +101,23 @@ export function hasAiProvider(): boolean {
 }
 
 /**
- * True when a provider that can READ an image/PDF is configured — Gemini (images + PDF) or
- * Copilot (images). OpenCode is text-only here (vision unconfirmed), so it doesn't count.
+ * True when a provider that can READ an image/PDF is configured — Gemini (images + PDF),
+ * OpenCode Go vision models (images only) or Copilot (images).
  */
 export function hasVisionProvider(): boolean {
-  return !!(process.env.GEMINI_API_KEY || process.env.GITHUB_TOKEN);
+  return !!(process.env.GEMINI_API_KEY || process.env.GITHUB_TOKEN || hasOpenCode());
+}
+
+/**
+ * OpenCode Go models that read images (probed 2026-12-16 with an image_url part: glm-5.3-flash
+ * and claude-haiku-5-5 answered correctly; deepseek-v4.1-flash returned nothing).
+ * Override with OPENCODE_VISION_MODELS (comma list).
+ */
+const DEFAULT_OPENCODE_VISION_MODELS = ["glm-5.3-flash", "claude-haiku-5-5"];
+
+export function openCodeVisionModels(): string[] {
+  const fromEnv = (process.env.OPENCODE_VISION_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+  return fromEnv.length > 0 ? fromEnv : [...DEFAULT_OPENCODE_VISION_MODELS];
 }
 
 /**
@@ -631,7 +643,7 @@ async function callCopilotJsonWithImage(prompt: string, image: AiImageInput, git
 
 /**
  * Run a JSON-extraction prompt WITH an attached image/PDF through the vision-capable subset of
- * the provider cascade: every Gemini model (Gemini accepts inline PDF too), then GitHub
+ * the provider cascade: OpenCode Go vision models first (images only), then every Gemini model (Gemini accepts inline PDF too), then GitHub
  * Copilot's gpt-4o (images only — skipped entirely for a PDF `image.mimeType`). Groq is
  * deliberately never in this cascade — none of its models here accept image input, so a hop
  * through it would only ever fail.
@@ -640,6 +652,31 @@ export async function aiExtractJsonFromImage(prompt: string, image: AiImageInput
   const geminiKey = process.env.GEMINI_API_KEY;
   const githubToken = process.env.GITHUB_TOKEN;
   const isPdf = image.mimeType === "application/pdf";
+
+  // OpenCode Go vision models first for images (PDFs go straight to Gemini). Any failure —
+  // no answer, timeout, unparseable JSON — falls through to the Gemini/Copilot cascade.
+  if (hasOpenCode() && image.mimeType.startsWith("image/")) {
+    const r = await openCodeChat({
+      prompt,
+      image,
+      json: true,
+      maxTokens: 8192,
+      timeoutMs: 45_000,
+      deadline: Date.now() + 70_000,
+      feature: "seatmap-vision",
+      models: openCodeVisionModels(),
+    });
+    if (r) {
+      try {
+        const data = parseJsonLoose(r.text);
+        // parseJsonLoose returns {} for prose/garbage — treat that as a miss, not a draft.
+        if (Object.keys(data).length > 0) return { data, provider: r.provider, tokensUsed: r.tokens };
+        console.warn(`[ai] OpenCode vision returned no JSON object (${r.provider}); falling back`);
+      } catch (e) {
+        console.warn(`[ai] OpenCode vision returned unparseable JSON (${r.provider}): ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
 
   const providers: Array<() => Promise<AiJsonResult>> = [];
   if (geminiKey) {

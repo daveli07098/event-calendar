@@ -151,7 +151,7 @@ describe("POST /api/venues/[id]/seatmap/draft", () => {
     const res = await POST(makeReq({}), makeParams("venue-1"));
     expect(res.status).toBe(503);
     const body = await res.json();
-    expect(body.error).toBe("Image reading needs GEMINI_API_KEY or GITHUB_TOKEN (OpenCode is text-only here)");
+    expect(body.error).toBe("Image reading needs OPENCODE_API_KEY, GEMINI_API_KEY or GITHUB_TOKEN");
     expect(checkRemainingAiLimitMock).not.toHaveBeenCalled();
     expect(incrementAiLimitMock).not.toHaveBeenCalled();
     expect(aiExtractJsonFromImageMock).not.toHaveBeenCalled();
