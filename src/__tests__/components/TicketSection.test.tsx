@@ -237,6 +237,12 @@ describe("TicketSection — venue seat-map hint", () => {
     });
   }
 
+  it("up-to-date card links to the stored event in the calendar", async () => {
+    await scanAndAwaitUpToDateCard("紅磡新海濱");
+    const link = screen.getByRole("button", { name: /view event/i }).closest("a");
+    expect(link).toHaveAttribute("href", "/calendar?event=existing-1&date=2026-07-18");
+  });
+
   it("shows a seat map badge for a venue that matches the built-in registry (Kai Tak Stadium)", async () => {
     await scanAndAwaitUpToDateCard("啟德體育園主場館");
     expect(screen.getByText(/seat map available · kai tak stadium/i)).toBeInTheDocument();

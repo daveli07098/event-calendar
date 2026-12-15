@@ -1345,6 +1345,11 @@ export function TicketSection() {
                   <CheckCircle2 className="size-4 mr-2" />
                   Apply {selectedFields.size > 0 ? `${selectedFields.size} ` : ""}update{selectedFields.size !== 1 ? "s" : ""}
                 </Button>
+                {diffResult.eventId && (
+                  <a href={`/calendar?event=${diffResult.eventId}${diffResult.storedDate ? `&date=${diffResult.storedDate}` : ""}`}>
+                    <Button variant="outline">View event</Button>
+                  </a>
+                )}
                 <Button variant="outline" onClick={handleReset}>Cancel</Button>
               </div>
             </CardContent>
@@ -1419,7 +1424,17 @@ export function TicketSection() {
                   <ExternalLink className="size-3 shrink-0" />
                   Ticket link
                 </a>
-                <Button variant="outline" size="sm" onClick={handleReset}>Scan another URL</Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {diffResult.eventId && (
+                    // Deep-links to the stored event: opens its modal with the calendar on its date.
+                    <a
+                      href={`/calendar?event=${diffResult.eventId}${diffResult.storedDate ? `&date=${diffResult.storedDate}` : ""}`}
+                    >
+                      <Button size="sm">View event</Button>
+                    </a>
+                  )}
+                  <Button variant="outline" size="sm" onClick={handleReset}>Scan another URL</Button>
+                </div>
               </div>
             </CardContent>
           </Card>
