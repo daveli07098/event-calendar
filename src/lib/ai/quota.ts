@@ -5,7 +5,7 @@
  */
 import { prisma } from "@/lib/prisma";
 
-export const AI_DAILY_LIMIT = 250; // max AI calls per user per day
+export const AI_DAILY_LIMIT = 500; // max AI calls per user per day
 
 export function getDayKey() {
   // Use HKT (UTC+8) so quota resets at midnight Hong Kong time, not midnight UTC
@@ -74,7 +74,7 @@ export async function incrementAiLimit(userId: string): Promise<void> {
   }
 }
 
-/** How many AI calls remain today for this user (0–250). */
+/** How many AI calls remain today for this user (0–500). */
 export async function remainingAiCalls(userId: string): Promise<number> {
   const today = getDayKey();
   const user = await prisma.user.findUnique({

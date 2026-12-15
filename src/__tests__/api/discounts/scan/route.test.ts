@@ -41,7 +41,7 @@ vi.mock("@/lib/ai/client", () => ({
 }));
 
 vi.mock("@/lib/ai/quota", () => ({
-  AI_DAILY_LIMIT: 250,
+  AI_DAILY_LIMIT: 500,
   checkRemainingAiLimit: vi.fn(async () => true),
   incrementAiLimit: vi.fn(async () => {}),
   remainingAiCalls: vi.fn(async () => 249),

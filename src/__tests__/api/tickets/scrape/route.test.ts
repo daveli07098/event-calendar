@@ -31,10 +31,10 @@ vi.mock("@/lib/ai/scrape-cache", () => ({
 }));
 
 vi.mock("@/lib/ai/quota", () => ({
-  AI_DAILY_LIMIT: 250,
+  AI_DAILY_LIMIT: 500,
   checkRemainingAiLimit: vi.fn(async () => true),
   incrementAiLimit: vi.fn(async () => {}),
-  remainingAiCalls: vi.fn(async () => 250),
+  remainingAiCalls: vi.fn(async () => 500),
   getResetAt: vi.fn(() => "2026-01-01T00:00:00.000Z"),
 }));
 

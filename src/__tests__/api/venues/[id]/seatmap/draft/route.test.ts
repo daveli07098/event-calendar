@@ -42,7 +42,7 @@ vi.mock("@/lib/ai/client", () => ({
 const checkRemainingAiLimitMock = vi.hoisted(() => vi.fn(async () => true));
 const incrementAiLimitMock = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/ai/quota", () => ({
-  AI_DAILY_LIMIT: 250,
+  AI_DAILY_LIMIT: 500,
   checkRemainingAiLimit: checkRemainingAiLimitMock,
   incrementAiLimit: incrementAiLimitMock,
   getResetAt: vi.fn(() => "2026-01-01T00:00:00.000Z"),
