@@ -344,16 +344,24 @@ function groupIntoSlots(concertEvents: Array<{ startDate: string; dateObj: Date;
   // Sort ascending
   nights.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
 
-  // Group by HH:MM time key
+  // Group by start+end time: two sections starting at the same hour but closing at
+  // different times (e.g. weekday 21:30 vs weekend 22:30) must not merge into one run.
+  // Exact duplicates (same day, same times) are dropped so a day never lands in two slots
+  // of the same group — a duplicate would otherwise break the run into overlapping pieces.
   const groups = new Map<string, typeof nights>();
+  const seen = new Set<string>();
   for (const n of nights) {
-    const key = n.time ?? "__allday__";
+    const key = `${n.time ?? "__allday__"}|${n.endTime ?? ""}`;
+    const dayKey = `${n.date}|${key}`;
+    if (seen.has(dayKey)) continue;
+    seen.add(dayKey);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(n);
   }
 
   const slots: EventSlot[] = [];
-  for (const [timeKey, group] of groups) {
+  for (const [groupKey, group] of groups) {
+    const timeKey = groupKey.slice(0, groupKey.indexOf("|"));
     const time = timeKey === "__allday__" ? null : timeKey;
     // Find runs of consecutive calendar days within this time group
     let i = 0;
@@ -500,10 +508,20 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
         const DAY_MS = 86_400_000;
         const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
         const rec = isRec(s.recurrence) ? s.recurrence : null;
+        // recurrence.type decides the days (Timable: daily | weekdays | weekend | custom).
+        // Only "custom" honours the weekday[] list — "weekdays"/"weekend" sections still ship
+        // all seven names there, so reading weekday[] for them would repeat every day.
+        const recType = rec && typeof rec.type === "string" ? rec.type.toLowerCase() : null;
         const weekdays = rec && Array.isArray(rec.weekday) ? rec.weekday : [];
-        const allowed = weekdays.length > 0
-          ? new Set(weekdays.filter((w): w is string => typeof w === "string").map((w) => w.toLowerCase()))
-          : null;
+        const allowed = recType === "weekdays"
+          ? new Set(WEEKDAYS.slice(1, 6))
+          : recType === "weekend"
+            ? new Set(["saturday", "sunday"])
+            : recType === "daily"
+              ? null
+              : weekdays.length > 0
+                ? new Set(weekdays.filter((w): w is string => typeof w === "string").map((w) => w.toLowerCase()))
+                : null;
         const untilDate = utcToLocalStrings(new Date(untilMs), tz, toThisDay).date;
         const startDay = Date.parse(`${start.date}T00:00:00Z`);
         // An end past local midnight lands on a later day — keep that offset per occurrence.

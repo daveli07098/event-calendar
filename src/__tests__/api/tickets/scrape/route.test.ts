@@ -289,6 +289,38 @@ describe("POST /api/tickets/scrape — venue-local schema times", () => {
       ]);
     });
 
+    it("splits weekday and weekend recurrence types with different closing times (real Ani-One POP data)", async () => {
+      // Verbatim from timable.com event 6b1faa77e6f009cf4ab5c82c: both sections list all
+      // seven weekday names — recurrence.type is what restricts the days.
+      const allDays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+      mockHtml.mockReturnValue(remixSections([
+        {
+          startDatetime: "2026-12-15T16:00:00.000Z", endDatetime: "2026-12-16T13:30:00.000Z",
+          repeat: true, toThisDay: "2026-12-25T15:59:59.999Z",
+          recurrence: { __typename: "Event_Sections_Recurrence", type: "weekdays", weekday: allDays },
+        },
+        {
+          startDatetime: "2026-12-19T16:00:00.000Z", endDatetime: "2026-12-20T14:30:00.000Z",
+          repeat: true, toThisDay: "2026-12-27T15:59:59.999Z",
+          recurrence: { __typename: "Event_Sections_Recurrence", type: "weekend", weekday: allDays },
+        },
+      ]));
+      mockAiResult.mockReturnValue({ title: "Test Live in Hong Kong" });
+
+      const res = await POST(makeReq({ url: TIMABLE_URL }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      expect(slotKeys(json.slots)).toEqual([
+        "2026-12-16|2026-12-18|00:00|21:30",
+        "2026-12-20|null|00:00|22:30",
+        "2026-12-21|2026-12-25|00:00|21:30",
+        "2026-12-26|2026-12-27|00:00|22:30",
+      ]);
+      expect(json.date).toBe("2026-12-16");
+      expect(json.endDate).toBe("2026-12-27");
+    });
+
     it("treats repeat without toThisDay as a single day", async () => {
       mockHtml.mockReturnValue(remixSections([{
         startDatetime: "2026-12-24T10:00:00.000Z", endDatetime: "2026-12-24T13:00:00.000Z",
