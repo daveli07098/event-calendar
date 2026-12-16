@@ -5,6 +5,7 @@ import {
   calendarKind,
   isSaleCalendarName,
 } from "@/lib/calendar-names";
+import { extractSalePlatform, extractTicketUrl } from "@/lib/ticket-url";
 import { AGENDA_DAYS, type AgendaEvent } from "@/lib/agenda";
 
 export function toAgendaEvent(e: {
@@ -15,9 +16,11 @@ export function toAgendaEvent(e: {
   allDay: boolean;
   category: string | null;
   location: string | null;
+  description?: string | null;
   calendarId: string;
   calendar: { name: string; color: string };
 }): AgendaEvent {
+  const sale = isSaleCalendarName(e.calendar.name);
   return {
     id: e.id,
     title: e.title,
@@ -31,6 +34,10 @@ export function toAgendaEvent(e: {
     location: e.location,
     isSale: isSaleCalendarName(e.calendar.name),
     kind: calendarKind(e.calendar.name),
+    ...(sale && {
+      ticketUrl: extractTicketUrl(e.description),
+      salePlatform: extractSalePlatform(e.description),
+    }),
   };
 }
 
@@ -76,6 +83,7 @@ const agendaEventSelect = {
   allDay: true,
   category: true,
   location: true,
+  description: true,
   calendarId: true,
   calendar: { select: { name: true, color: true } },
 } as const;

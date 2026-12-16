@@ -1,4 +1,5 @@
 import { isLongSpan, storedDateKey } from "@/lib/agenda";
+import { extractSalePlatform } from "@/lib/ticket-url";
 import { calendarKind, isSaleCalendarName } from "@/lib/calendar-names";
 
 export type ReminderKind =
@@ -17,6 +18,8 @@ export interface ReminderEvent {
   endTime: Date;
   allDay: boolean;
   calendarName: string;
+  /** Only read for sale reminders (platform in the sale-1h body). */
+  description?: string | null;
 }
 
 export interface DueReminder {
@@ -137,7 +140,13 @@ const TITLES: Record<ReminderKind, string> = {
 
 /** Notification content for one due reminder. */
 export function buildPayload(e: ReminderEvent, kind: ReminderKind): PushPayload {
-  const parts = [e.title];
+  const sale1h = kind === "sale-1h";
+  // sale-1h carries the show in the title and the platform in the body.
+  const parts = sale1h ? [] : [e.title];
+  if (sale1h) {
+    const platform = extractSalePlatform(e.description);
+    if (platform) parts.push(platform);
+  }
   if (!e.allDay) {
     parts.push(
       new Intl.DateTimeFormat("en-GB", {
@@ -150,7 +159,7 @@ export function buildPayload(e: ReminderEvent, kind: ReminderKind): PushPayload 
   }
   if (e.location) parts.push(e.location);
   return {
-    title: TITLES[kind],
+    title: sale1h ? `${TITLES[kind]}: ${e.title}` : TITLES[kind],
     body: parts.join(" · "),
     url: `/calendar?date=${hkDateKey(e.startTime)}&event=${encodeURIComponent(e.id)}`,
     tag: `${e.id}:${kind}`,

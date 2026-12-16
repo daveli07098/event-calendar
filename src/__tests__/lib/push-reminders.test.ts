@@ -132,3 +132,16 @@ describe("reminderEligible", () => {
     expect(reminderEligible("event-reminders", true)).toBe(true);
   });
 });
+
+describe("sale-1h payload", () => {
+  it("puts the show in the title and platform + time in the body", () => {
+    const p = buildPayload(
+      ev({ calendarName: "sale-ticket", description: "Ticket URL: https://www.cityline.com/x" }),
+      "sale-1h",
+    );
+    expect(p.title).toBe("🎫 Sale opens in 1 hour: Concert");
+    expect(p.body).toBe("Cityline · 18:00 HKT · AsiaWorld-Expo");
+    expect(p.url).toBe("/calendar?date=2026-11-10&event=e1");
+    expect(p.tag).toBe("e1:sale-1h");
+  });
+});

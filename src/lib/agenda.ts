@@ -23,6 +23,11 @@ export interface AgendaEvent {
   isSale: boolean;
   /** Which home section the event belongs to; derived from the calendar name (calendarKind). */
   kind?: "sale" | "explorer" | "personal";
+  /** Sale events only: the "Ticket URL:" from the description, and the ticketing platform. */
+  ticketUrl?: string | null;
+  salePlatform?: string | null;
+  /** Titles of committed events this one clashes with (overlap or too tight to travel); set client-side. */
+  clashWith?: string[];
 }
 
 export interface AgendaDay {
