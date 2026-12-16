@@ -15,18 +15,25 @@ export async function getSiteSharedCalendarIds(): Promise<string[]> {
  * createMany with skipDuplicates only when something is missing. Never throws — safe to call on every page load.
  */
 export async function ensureSiteCalendarMembership(userId: string): Promise<void> {
+  await joinMissingSiteCalendars(userId);
+}
+
+/** Same as ensureSiteCalendarMembership, but reports whether it added any membership (never throws). */
+export async function joinMissingSiteCalendars(userId: string): Promise<boolean> {
   try {
     const calendars = await prisma.calendar.findMany({
       // Skip calendars the user already joined, so repeat visits cost one read and no write.
       where: { isSiteShared: true, userId: { not: userId }, members: { none: { userId } } },
       select: { id: true },
     });
-    if (calendars.length === 0) return;
+    if (calendars.length === 0) return false;
     await prisma.calendarMember.createMany({
       data: calendars.map((c) => ({ calendarId: c.id, userId, role: "viewer" })),
       skipDuplicates: true,
     });
+    return true;
   } catch (err) {
     console.error("[site-calendar] ensureSiteCalendarMembership failed", err);
+    return false;
   }
 }

@@ -72,12 +72,17 @@ export const HOME_SALE_DAYS = 14;
 /** Home "This week in Explorer" strip window. */
 export const HOME_EXPLORER_DAYS = 7;
 /** Upper bound on Explorer rows fetched for the strip (it shows far fewer). */
-const HOME_EXPLORER_TAKE = 40;
+const HOME_EXPLORER_TAKE = 24;
+/** Upper bounds on the two halves of the sale + personal events query. */
+const HOME_SALE_TAKE = 50;
+const HOME_PERSONAL_TAKE = 100;
 /** Upper bound on bookmarks (Reminders section, incl. pinned countdowns). */
 const HOME_BOOKMARK_TAKE = 30;
 /** Upper bound on got-ticket bookmarks summed for "Tickets I hold". */
 const HOME_TICKET_TAKE = 500;
 
+// Lean on purpose: description is a large free-text column only sale rows need (ticket URL / platform),
+// so sale queries add it via withDescription and everything else skips it.
 const agendaEventSelect = {
   id: true,
   title: true,
@@ -86,10 +91,10 @@ const agendaEventSelect = {
   allDay: true,
   category: true,
   location: true,
-  description: true,
   calendarId: true,
   calendar: { select: { name: true, color: true } },
 } as const;
+const withDescription = { ...agendaEventSelect, description: true } as const;
 
 export interface HomeBookmarkRow {
   event: AgendaEvent;
@@ -126,25 +131,28 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
   const bookmarkReadable = { calendar: { OR: [{ userId }, { members: { some: { userId } } }] } };
   const explorerNames = [...EXPLORER_CALENDAR_NAMES];
 
-  const [user, events, explorer, bookmarks, notes, visits, held] = await Promise.all([
+  const [user, saleEvents, personalEvents, explorer, bookmarks, notes, visits, held] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { name: true, themeSettings: true } }),
+    // Sale openings (with description for the ticket URL).
     prisma.event.findMany({
       where: {
-        calendar: readableCalendar,
-        OR: [
-          {
-            calendar: { name: SALE_TICKET_CALENDAR_NAME },
-            startTime: { gte: at(-HOUR_MS), lt: at(HOME_SALE_DAYS * DAY_MS) },
-          },
-          {
-            calendar: { name: { notIn: [SALE_TICKET_CALENDAR_NAME, ...explorerNames] } },
-            startTime: { lt: agendaEnd },
-            endTime: { gte: at(-DAY_MS) },
-          },
-        ],
+        calendar: { AND: [readableCalendar, { name: SALE_TICKET_CALENDAR_NAME }] },
+        startTime: { gte: at(-HOUR_MS), lt: at(HOME_SALE_DAYS * DAY_MS) },
+      },
+      select: withDescription,
+      orderBy: { startTime: "asc" },
+      take: HOME_SALE_TAKE,
+    }),
+    // Personal events (everything that is neither sale nor Explorer), no description needed.
+    prisma.event.findMany({
+      where: {
+        calendar: { AND: [readableCalendar, { name: { notIn: [SALE_TICKET_CALENDAR_NAME, ...explorerNames] } }] },
+        startTime: { lt: agendaEnd },
+        endTime: { gte: at(-DAY_MS) },
       },
       select: agendaEventSelect,
       orderBy: { startTime: "asc" },
+      take: HOME_PERSONAL_TAKE,
     }),
     prisma.event.findMany({
       where: {
@@ -180,7 +188,12 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
     // The user's own "visit" events (Schedule my visit) point at the period event they plan;
     // home shows the visit and hides the period it came from.
     prisma.event.findMany({
-      where: { sourceEventId: { not: null }, calendar: { userId } },
+      // Only visits whose period event can still be on home (every home query needs end >= now - 1 day).
+      where: {
+        sourceEventId: { not: null },
+        calendar: { userId },
+        sourceEvent: { endTime: { gte: at(-DAY_MS) } },
+      },
       select: { sourceEventId: true },
     }),
     // Separate from the windowed/capped Reminders query so the total covers every
@@ -192,6 +205,18 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
     }),
   ]);
 
+  // Bookmarked sale events need their description for ticketUrl/salePlatform; fetch just those few.
+  const saleBookmarkIds = bookmarks.filter((b) => isSaleCalendarName(b.event.calendar.name)).map((b) => b.event.id);
+  const saleDescriptions = new Map<string, string | null>();
+  if (saleBookmarkIds.length > 0) {
+    const rows = await prisma.event.findMany({
+      where: { id: { in: saleBookmarkIds } },
+      select: { id: true, description: true },
+    });
+    for (const r of rows) saleDescriptions.set(r.id, r.description);
+  }
+
+  const events = [...saleEvents, ...personalEvents].sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
   const visited = new Set(visits.map((v) => v.sourceEventId));
   const notVisited = (e: { id: string }) => !visited.has(e.id);
 
@@ -201,7 +226,10 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
     explorer: explorer.filter(notVisited).map(toAgendaEvent),
     bookmarks: bookmarks
       .filter((b) => notVisited(b.event))
-      .map((b) => ({ event: toAgendaEvent(b.event), countdown: b.countdown, status: toTicketStatus(b.status) })),
+      .map((b) => ({
+        event: toAgendaEvent({ ...b.event, description: saleDescriptions.get(b.event.id) }),
+        countdown: b.countdown, status: toTicketStatus(b.status),
+      })),
     tickets: ticketSummary(held.map((h) => ({ ...h, pricePaid: decimalToNumber(h.pricePaid) }))),
     notes,
   };

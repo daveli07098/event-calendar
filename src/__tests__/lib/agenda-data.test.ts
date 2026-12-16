@@ -27,7 +27,7 @@ function row(id: string, calendarName: string, start: string, days = 0) {
   };
 }
 
-type Where = { sourceEventId?: unknown; calendar?: { AND?: unknown } };
+type Where = { sourceEventId?: unknown; id?: unknown; calendar?: { AND?: { name?: unknown }[] } };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -36,11 +36,14 @@ beforeEach(() => {
   const period = row("period", "event-explorer", "2026-10-20T02:00:00Z", 30);
   const other = row("other", "event-explorer", "2026-10-27T02:00:00Z");
   const visit = row("visit", "My Calendar", "2026-10-28T02:00:00Z");
-  const sale = row("sale", "sale-ticket", "2026-10-30T02:00:00Z");
+  const sale = { ...row("sale", "sale-ticket", "2026-10-30T02:00:00Z"), description: "Ticket URL: https://www.cityline.com/x" };
   prismaMock.event.findMany.mockImplementation(({ where }: { where: Where }) => {
     if (where.sourceEventId) return Promise.resolve([{ sourceEventId: "period" }]);
-    if (where.calendar?.AND) return Promise.resolve([period, other]); // Explorer strip query
-    return Promise.resolve([period, visit, sale]); // sale + personal query (period as if shared privately)
+    if (where.id) return Promise.resolve([{ id: "sale", description: "Ticket URL: https://www.cityline.com/x" }]);
+    const nameFilter = where.calendar?.AND?.[1]?.name;
+    if (nameFilter === "sale-ticket") return Promise.resolve([sale]); // sale query
+    if (nameFilter && "notIn" in (nameFilter as object)) return Promise.resolve([period, visit]); // personal (period as if shared privately)
+    return Promise.resolve([period, other]); // Explorer strip query
   });
   prismaMock.eventBookmark.findMany.mockImplementation(({ where }: { where: { status?: unknown } }) => {
     if (where.status === "got") {
@@ -76,7 +79,11 @@ describe("loadHomeData", () => {
 
     const visitQuery = prismaMock.event.findMany.mock.calls.find(([a]) => a.where.sourceEventId);
     expect(visitQuery?.[0]).toEqual({
-      where: { sourceEventId: { not: null }, calendar: { userId: "user-1" } },
+      where: {
+        sourceEventId: { not: null },
+        calendar: { userId: "user-1" },
+        sourceEvent: { endTime: { gte: new Date(NOW.getTime() - 86_400_000) } },
+      },
       select: { sourceEventId: true },
     });
   });
@@ -97,5 +104,22 @@ describe("loadHomeData", () => {
       count: 4,
       totals: [{ currency: "HKD", amount: 1761 }, { currency: "USD", amount: 50 }],
     });
+  });
+
+  it("loads description only for sale queries and sale bookmarks", async () => {
+    await loadHomeData("user-1", NOW);
+    const selects = prismaMock.event.findMany.mock.calls.map(([a]) => a);
+    const saleQ = selects.find((a) => a.where.calendar?.AND?.[1]?.name === "sale-ticket");
+    expect(saleQ?.select.description).toBe(true);
+    const lean = selects.filter((a) => a.select && a !== saleQ && !a.where.sourceEventId && !a.where.id);
+    expect(lean.length).toBe(2); // personal + Explorer
+    for (const a of lean) expect(a.select.description).toBeUndefined();
+    const bm = prismaMock.eventBookmark.findMany.mock.calls.find(([a]) => a.where.status !== "got");
+    expect(bm?.[0].select.event.select.description).toBeUndefined();
+  });
+
+  it("keeps ticketUrl/salePlatform for sale rows", async () => {
+    const data = await loadHomeData("user-1", NOW);
+    expect(data.events.find((e) => e.id === "sale")?.ticketUrl).toBe("https://www.cityline.com/x");
   });
 });
