@@ -64,25 +64,27 @@ export function EventRow({
         className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-accent"
       >
         <span aria-hidden className="h-6 w-1 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-        <span className="w-14 shrink-0 truncate text-xs text-muted-foreground">{time}</span>
+        {/* Phones: the countdown sits under the time so the title keeps the row's width. */}
+        <span className="flex w-14 shrink-0 flex-col items-start gap-0.5">
+          <span className="w-full truncate text-xs text-muted-foreground">{time}</span>
+          {chip && <span className={cn(chipClass(chipTone), "max-w-full truncate px-1.5 text-[11px] sm:hidden")}>{chip}</span>}
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate">{title}</span>
           {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
         </span>
-        {chip && (
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium",
-              chipTone === "urgent" && "bg-red-500 text-white",
-              chipTone === "sale" && "bg-purple-500/15 text-purple-700 dark:text-purple-300",
-              chipTone === "default" && "bg-primary/10 text-primary",
-            )}
-          >
-            {chip}
-          </span>
-        )}
+        {chip && <span className={cn(chipClass(chipTone), "shrink-0 px-2 text-xs max-sm:hidden")}>{chip}</span>}
       </button>
       {trailing}
     </li>
+  );
+}
+
+function chipClass(tone: "default" | "sale" | "urgent"): string {
+  return cn(
+    "rounded-full py-0.5 font-medium",
+    tone === "urgent" && "bg-red-500 text-white",
+    tone === "sale" && "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+    tone === "default" && "bg-primary/10 text-primary",
   );
 }

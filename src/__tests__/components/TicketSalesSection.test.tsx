@@ -49,7 +49,10 @@ describe("TicketSalesSection sale-day plan", () => {
 
   it("marks the countdown chip urgent under 1h", () => {
     renderSection([sale("a", 0.5)]);
-    expect(screen.getByText("in 30 m").className).toContain("bg-red-500");
+    // Rendered twice: under the time on phones, trailing on wider screens.
+    const chips = screen.getAllByText("in 30 m");
+    expect(chips).toHaveLength(2);
+    for (const c of chips) expect(c.className).toContain("bg-red-500");
   });
 
   it("leads with the event name and puts vendor and sale type on line two", () => {
