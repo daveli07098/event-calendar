@@ -18,6 +18,7 @@ export const REMIX_TICKETING_TYPE_LABELS: Record<string, string> = {
   priority: "優先發售",
   memberOrder: "會員優先發售",
   creditCard: "信用卡優先發售",
+  additionalShow: "加場發售",
 };
 
 export interface SaleWindowLike {

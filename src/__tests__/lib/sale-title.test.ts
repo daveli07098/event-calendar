@@ -9,6 +9,16 @@ describe("parseSaleTitle", () => {
       eventName: 'Underscores "Galleria Asian Chapter" 巡迴演唱會 2027 香港',
     });
   });
+  it("drops a date suffix and maps additionalShow", () => {
+    expect(parseSaleTitle("⭐ 快達票 HK Ticketing additionalShow 2026-12-25: 容祖兒 Aura")).toEqual({
+      emoji: "⭐", vendor: "快達票 HK Ticketing", saleType: "加場發售", eventName: "容祖兒 Aura",
+    });
+  });
+
+  it("spells out an unknown raw camelCase key instead of showing it raw", () => {
+    expect(parseSaleTitle("🎫 Cityline fanClubOrder: X").saleType).toBe("fan club order");
+  });
+
   it("handles CJK sale types", () => {
     expect(parseSaleTitle("🎫 Ticketflap 公開發售: Underscores 2027")).toEqual({
       emoji: "🎫", vendor: "Ticketflap", saleType: "公開發售", eventName: "Underscores 2027",
