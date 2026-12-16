@@ -82,3 +82,18 @@ export function detectBlockReason(
 
   return null;
 }
+
+/**
+ * Human label for WHICH bot wall a challenge page is, for user-facing copy
+ * ("Cloudflare challenge", "captcha", ...). Checked most-specific first since
+ * a page often matches several markers (an Akamai deny page also says "Access
+ * Denied"). Falls back to a generic label when nothing specific matches.
+ */
+export function describeBlockMarker(html: string): string {
+  if (/cf-browser-verification|Just a moment\.\.\.|Checking your browser/i.test(html)) return "Cloudflare challenge";
+  if (/_Incapsula_/i.test(html)) return "Incapsula bot protection";
+  if (/I am not a robot|captcha/i.test(html)) return "captcha challenge";
+  if (/page_owner"\s*:\s*"AKAMAI|customdeny|bm_s/i.test(html)) return "Akamai bot protection";
+  if (/Access Denied/i.test(html)) return "Access Denied";
+  return "bot protection";
+}

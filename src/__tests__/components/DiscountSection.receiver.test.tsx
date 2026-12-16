@@ -221,7 +221,7 @@ describe("DiscountSection — bookmarklet receiver", () => {
 
     postDiscountPage({ html: AKAMAI_BLOCK_HTML });
 
-    await screen.findByText(/showed a block page instead of the shop \(access denied\)/i);
+    await screen.findByText(/showed a block page instead of the shop \(akamai bot protection\)/i);
     expect(screen.queryByText(/received page from/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /scan now|add as source/i })).not.toBeInTheDocument();
 
@@ -252,6 +252,39 @@ describe("DiscountSection — bookmarklet receiver", () => {
 
     await screen.findByText(/hadn't finished loading/i);
     expect(screen.queryByText(/received page from/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /scan now|add as source/i })).not.toBeInTheDocument();
+  });
+
+  it("names the actual detected block reason, not always 'Access Denied'", async () => {
+    goToReceiveUrl();
+    vi.stubGlobal("fetch", fetchStub());
+    render(<DiscountSection />);
+    await screen.findByText("marathonsports.hkstore.com");
+
+    postDiscountPage({ html: "<html><body>Just a moment...</body></html>" });
+
+    await screen.findByText(/showed a block page instead of the shop \(cloudflare challenge\)/i);
+  });
+
+  it("shows only Dismiss (no 'Check via') for a blocked host with no fallback source", async () => {
+    goToReceiveUrl();
+    vi.stubGlobal("fetch", fetchStub());
+    render(<DiscountSection />);
+    await screen.findByText("marathonsports.hkstore.com");
+
+    // postDiscountPage's origin is fixed to SHOP_ORIGIN, so post directly for the other host.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: PAGE_MESSAGE_TYPE, v: 1, url: "https://unlisted-shop.example/sale", title: "", html: "<html><body>Access Denied</body></html>" },
+          origin: "https://unlisted-shop.example",
+        }),
+      );
+    });
+
+    await screen.findByText(/unlisted-shop\.example showed a block page instead of the shop \(access denied\)/i);
+    expect(screen.getByRole("button", { name: /^dismiss$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /check via/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /scan now|add as source/i })).not.toBeInTheDocument();
   });
 });

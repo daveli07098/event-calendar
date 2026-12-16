@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   BadgePercent, RefreshCw, Loader2, Plus, Trash2, ExternalLink,
-  CalendarPlus, CheckCircle2, AlertCircle, Copy, Check, Quote, Tag, Users, Sparkles, Clock, XCircle,
+  CalendarPlus, CheckCircle2, AlertCircle, Quote, Tag, Users, Sparkles, Clock, XCircle,
   ClipboardPaste,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -22,52 +22,20 @@ import type { CalendarType } from "@/types";
 import type { DiscountScanResult, DiscountScanErrorReason } from "@/lib/discounts/types";
 import { PAGE_MESSAGE_TYPE, READY_MESSAGE_TYPE } from "@/lib/discounts/bookmarklet";
 import { BookmarkletInstall } from "@/components/tickets/BookmarkletInstall";
-import { detectBlockReason } from "@/lib/discounts/blocked";
+import { detectBlockReason, describeBlockMarker } from "@/lib/discounts/blocked";
 import { extractTextFromHtml } from "@/lib/ai/html";
 import { DISCOUNT_KEYWORDS } from "@/lib/discounts/links";
 import { extractEmbeddedPromoLines, formatEmbeddedPromoBlock } from "@/lib/discounts/embedded";
 import { getFallbackSources, type FallbackSource } from "@/lib/discounts/fallback-sources";
+import { dealKey } from "@/lib/discounts/deal-key";
+import { BestDeals } from "@/components/tickets/discount/BestDeals";
+import { CopyCode, daysUntil, domainOf, parseDateOnly } from "@/components/tickets/discount/shared";
 
 const AUDIENCE_LABEL: Record<string, string> = {
   all: "Everyone",
   members: "Members",
   new: "New customers",
 };
-
-/** Days until an end date (YYYY-MM-DD), or null if absent/past. */
-function daysUntil(endDate: string | null): number | null {
-  if (!endDate) return null;
-  const end = new Date(`${endDate}T23:59:59`).getTime();
-  if (Number.isNaN(end)) return null;
-  const diff = Math.ceil((end - Date.now()) / 86_400_000);
-  return diff >= 0 ? diff : null;
-}
-
-/**
- * Parses a "YYYY-MM-DD" as a date-only value in the device's local timezone,
- * or null when it isn't a real, strict "YYYY-MM-DD" calendar date.
- * `new Date("YYYY-MM-DD")` parses as UTC midnight, which shifts a day
- * backwards in any timezone west of UTC — split the string instead.
- *
- * The server (route.ts's isoDateOnly()) already rejects anything but a
- * strict, real calendar date before persisting a fresh scan result — but
- * results are also persisted verbatim in localStorage, so an entry saved
- * before that server-side guard existed (an AI-returned "Ongoing"/"TBD"/
- * "Sept 2026") can still be sitting there. Returning null here instead of an
- * Invalid Date lets formatValidity() skip it instead of crash-looping the
- * whole section on every mount via Intl.DateTimeFormat.
- */
-function parseDateOnly(dateStr: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-  if (!m) return null;
-  const [, yStr, moStr, dStr] = m;
-  const y = Number(yStr);
-  const mo = Number(moStr);
-  const d = Number(dStr);
-  const date = new Date(y, mo - 1, d);
-  const isReal = date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d;
-  return isReal ? date : null;
-}
 
 /** YYYY-MM-DD in the device's local calendar, for seeding date-only inputs. */
 function localDateOnly(d: Date): string {
@@ -118,29 +86,6 @@ function relativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
-/** Small copy-to-clipboard button for promo codes. */
-function CopyCode({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(code);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        } catch {
-          toast.error("Couldn't copy");
-        }
-      }}
-      className="inline-flex items-center gap-1 rounded-md border border-dashed border-primary/50 bg-primary/5 px-2 py-0.5 font-mono text-xs font-medium text-primary transition-colors hover:bg-primary/10"
-      title="Copy code"
-    >
-      {code}
-      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-    </button>
-  );
-}
-
 type SourceStatus =
   | { state: "idle" }
   | { state: "scanning" }
@@ -178,6 +123,16 @@ const CUSTOM_SOURCES_KEY = "discount-sources";
 /** Persisted scan results, keyed by source URL, so a reload doesn't wipe them. */
 const RESULTS_KEY = "discount-results";
 type StoredResults = Record<string, { result: DiscountScanResult; checkedAt: string }>;
+/**
+ * Deals already added to the calendar, keyed by dealKey() so the "Added" state
+ * survives a reload and a re-scan of the same source. `eventId` (when the
+ * server returned one) powers the deep link back to the event.
+ */
+const ADDED_KEY = "discount-added";
+const ADDED_MAX_ENTRIES = 200;
+type AddedDeals = Record<string, { eventId?: string; addedAt: string }>;
+/** Event already in the user's calendar that matches a deal being added. */
+type ExistingEvent = { id: string; startTime: string };
 
 /**
  * Narrows an unknown localStorage-parsed value to a `DiscountScanResult`.
@@ -199,14 +154,6 @@ function isDiscountScanResult(v: unknown): v is DiscountScanResult {
     Array.isArray(r.evidence) &&
     (r.url === null || r.url === undefined || typeof r.url === "string")
   );
-}
-
-function domainOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }
 
 /**
@@ -280,7 +227,12 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
   const [preview, setPreview] = useState<DiscountScanResult | null>(null);
   const [previewStart, setPreviewStart] = useState(""); // YYYY-MM-DD, editable in the dialog
   const [previewEnd, setPreviewEnd] = useState("");
-  const [addedFor, setAddedFor] = useState<Set<string>>(new Set());
+  const [added, setAdded] = useState<AddedDeals>({});
+  // Same-title all-day event already in the user's calendar for the deal open
+  // in the Add dialog — "checking" while the lookup is in flight. Guarded by a
+  // request counter so a slow response for an earlier date edit can't win.
+  const [existingEvent, setExistingEvent] = useState<ExistingEvent | "checking" | null>(null);
+  const existingCheckRef = useRef(0);
   // Source URL currently open in the "paste page" dialog (some sites block a
   // server-side fetch entirely, or only render their content client-side —
   // pasting lets the user's own browser stand in for the fetch).
@@ -310,6 +262,9 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
     // Set once, at accept time (see classifyReceivedPage) — null when the
     // page looks scannable.
     problem: "blocked" | "thin" | null;
+    // Which bot wall was detected (see describeBlockMarker) — only set when
+    // `problem` is "blocked".
+    blockLabel: string | null;
   } | null>(null);
   // Guards the message listener so only the first valid ec-discount-page
   // message this mount receives is ever accepted — a second one (e.g. a
@@ -359,6 +314,17 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
       }
     } catch {
       // Corrupt storage — start with no restored results
+    }
+    try {
+      const savedAdded = localStorage.getItem(ADDED_KEY);
+      if (savedAdded) {
+        const parsed: unknown = JSON.parse(savedAdded);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          setAdded((prev) => ({ ...(parsed as AddedDeals), ...prev }));
+        }
+      }
+    } catch {
+      // Corrupt storage — nothing marked as added
     }
     hydratedResultsRef.current = true;
   }, []);
@@ -525,11 +491,13 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
 
       receivedAcceptedRef.current = true;
       window.removeEventListener("message", onMessage);
+      const problem = classifyReceivedPage(data.url, data.html);
       setReceived({
         url: data.url,
         title: typeof data.title === "string" ? data.title : "",
         html: data.html,
-        problem: classifyReceivedPage(data.url, data.html),
+        problem,
+        blockLabel: problem === "blocked" ? describeBlockMarker(data.html) : null,
       });
       try {
         const u = new URL(window.location.href);
@@ -561,11 +529,11 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
       ? (() => {
           const lead =
             received.problem === "blocked"
-              ? `${receivedDomain} showed a block page instead of the shop (Access Denied), so there's nothing to scan.`
+              ? `${receivedDomain} showed a block page instead of the shop (${received.blockLabel ?? "bot protection"}), so there's nothing to scan.`
               : `${receivedDomain}'s page hadn't finished loading when it was sent, so there's not enough text to scan.`;
           const retry = "Try again after the page fully loads";
           return receivedFallback
-            ? `${lead} ${retry}, or use Check to get deals from ${receivedFallback.label} instead.`
+            ? `${lead} ${retry}. You can also use Check via ${receivedFallback.label} to get deals from there instead.`
             : `${lead} ${retry}.`;
         })()
       : null;
@@ -878,7 +846,53 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
     setPreviewStart(start);
     setPreviewEnd(result.endDate ?? start);
     setPreview(result);
+    void checkExisting(result, start, result.endDate ?? start);
   };
+
+  // Looks for a same-title all-day event overlapping the deal's dates in the
+  // user's own calendars (GET /api/events, which is scoped to calendars they
+  // can access) so the Add dialog can offer "Already in calendar" instead of
+  // creating a duplicate — e.g. one added on another device, where the
+  // localStorage-only `added` record knows nothing about it. Fails open: on
+  // any error the normal Add button stays available.
+  const checkExisting = async (result: DiscountScanResult, startDate: string, endDate: string) => {
+    const ticket = ++existingCheckRef.current;
+    if (!parseDateOnly(startDate) || !parseDateOnly(endDate) || startDate > endDate) {
+      setExistingEvent(null);
+      return;
+    }
+    setExistingEvent("checking");
+    try {
+      const qs = new URLSearchParams({ start: `${startDate}T00:00:00`, end: `${endDate}T23:59:59` });
+      const res = await fetch(`/api/events?${qs.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const events: unknown = await res.json();
+      if (ticket !== existingCheckRef.current) return;
+      const base = buildEvent(result, startDate, endDate).title.replace(/ \(until [^)]*\)$/, "").trim().toLowerCase();
+      const match = Array.isArray(events)
+        ? (events as { id?: unknown; title?: unknown; allDay?: unknown; startTime?: unknown }[]).find(
+            (e) =>
+              e?.allDay === true &&
+              typeof e.id === "string" &&
+              typeof e.title === "string" &&
+              typeof e.startTime === "string" &&
+              e.title.replace(/ \(until [^)]*\)$/, "").trim().toLowerCase() === base,
+          )
+        : undefined;
+      setExistingEvent(match ? { id: match.id as string, startTime: match.startTime as string } : null);
+    } catch {
+      if (ticket === existingCheckRef.current) setExistingEvent(null);
+    }
+  };
+
+  const closePreview = () => {
+    existingCheckRef.current++;
+    setExistingEvent(null);
+    setPreview(null);
+  };
+
+  const eventHref = (id: string, startTime?: string) =>
+    `/calendar?event=${id}${startTime ? `&date=${startTime.slice(0, 10)}` : ""}`;
 
   // Confirm from the preview dialog → create the event.
   const confirmAdd = async () => {
@@ -911,9 +925,27 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
         toast.error(data.error ?? "Couldn't add event");
         return;
       }
-      setAddedFor((prev) => new Set(prev).add(result.sourceUrl));
+      const created: { id?: unknown } = await res.json().catch(() => ({}));
+      const key = dealKey(result);
+      setAdded((prev) => {
+        const next: AddedDeals = {
+          ...prev,
+          [key]: { addedAt: new Date().toISOString(), ...(typeof created.id === "string" ? { eventId: created.id } : {}) },
+        };
+        // Bound storage — keep only the newest entries.
+        const trimmed = Object.entries(next)
+          .sort(([, a], [, b]) => b.addedAt.localeCompare(a.addedAt))
+          .slice(0, ADDED_MAX_ENTRIES);
+        const out = Object.fromEntries(trimmed);
+        try {
+          localStorage.setItem(ADDED_KEY, JSON.stringify(out));
+        } catch {
+          // Storage unavailable — the "Added" mark lasts for the session only
+        }
+        return out;
+      });
       toast.success("Discount added to calendar");
-      setPreview(null);
+      closePreview();
     } catch {
       toast.error("Couldn't add event — network error");
     } finally {
@@ -922,7 +954,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
   };
 
   return (
-    <div className="max-w-2xl mx-auto px-6 py-10 space-y-6">
+    <div className="max-w-2xl mx-auto px-4 py-6 sm:px-6 sm:py-10 space-y-6">
       {/* Screen-reader-only announcement of scan lifecycle transitions — the
           visual badges/spinners convey the same info sighted users. */}
       <span role="status" aria-live="polite" className="sr-only">
@@ -953,12 +985,12 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
           <span>{receivedWarningMessage}</span>
           <div className="ml-auto flex items-center gap-2">
             {receivedFallback && (
-              <Button size="sm" className="gap-1.5" onClick={checkReceivedFallback}>
+              <Button size="sm" className="min-h-10 gap-1.5 sm:min-h-7" onClick={checkReceivedFallback}>
                 <RefreshCw className="size-3.5" />
                 Check via {receivedFallback.label}
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={dismissReceived}>
+            <Button variant="ghost" size="sm" className="min-h-10 sm:min-h-7" onClick={dismissReceived}>
               Dismiss
             </Button>
           </div>
@@ -974,37 +1006,44 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
             )}
           </span>
           <div className="ml-auto flex items-center gap-2">
-            <Button size="sm" className="gap-1.5" onClick={scanReceived}>
+            <Button size="sm" className="min-h-10 gap-1.5 sm:min-h-7" onClick={scanReceived}>
               <RefreshCw className="size-3.5" />
               {receivedMatch ? "Scan now" : "Add as source & scan"}
             </Button>
-            <Button variant="ghost" size="sm" onClick={dismissReceived}>
+            <Button variant="ghost" size="sm" className="min-h-10 sm:min-h-7" onClick={dismissReceived}>
               Dismiss
             </Button>
           </div>
         </div>
       )}
 
+      <BestDeals
+        results={sources.flatMap((u) => {
+          const st = statuses[u];
+          return st?.state === "done" ? [st.result] : [];
+        })}
+      />
+
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="text-base">Sources</CardTitle>
               <CardDescription>Sites checked for discounts</CardDescription>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {checkingAll && checkAllProgress && (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   Checking {checkAllProgress.index}/{checkAllProgress.total}…
                 </span>
               )}
               {checkingAll && (
-                <Button variant="outline" size="sm" onClick={cancelCheckAll} className="gap-1.5">
+                <Button variant="outline" size="sm" onClick={cancelCheckAll} className="min-h-10 gap-1.5 sm:min-h-7">
                   <XCircle className="size-3.5" />
                   Cancel
                 </Button>
               )}
-              <Button onClick={checkAll} disabled={checkingAll} className="gap-2">
+              <Button onClick={checkAll} disabled={checkingAll} className="min-h-10 gap-2 sm:min-h-8">
                 {checkingAll ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
@@ -1084,7 +1123,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Open ${domainOf(url)} in new tab`}
-                    className="text-muted-foreground hover:text-foreground"
+                    className="inline-flex size-10 items-center justify-center text-muted-foreground hover:text-foreground sm:size-7"
                   >
                     <ExternalLink className="size-3.5" />
                   </a>
@@ -1099,7 +1138,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                     onClick={() => openPasteDialog(url)}
                     aria-label={`Paste page content for ${domainOf(url)}`}
                     title="Paste page content instead"
-                    className="text-muted-foreground hover:text-foreground"
+                    className="inline-flex size-10 items-center justify-center text-muted-foreground hover:text-foreground sm:size-7"
                   >
                     <ClipboardPaste className="size-3.5" />
                   </button>
@@ -1107,7 +1146,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-7 text-destructive hover:text-destructive"
+                      className="size-10 text-destructive hover:text-destructive sm:size-7"
                       onClick={() => removeSource(url)}
                       aria-label="Remove source"
                       title="Remove source"
@@ -1123,7 +1162,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}
+                        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-10 gap-1.5 sm:min-h-7")}
                       >
                         <ExternalLink className="size-3.5" />
                         Open site
@@ -1133,7 +1172,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                       <Button
                         variant="default"
                         size="sm"
-                        className="gap-1.5"
+                        className="min-h-10 gap-1.5 sm:min-h-7"
                         onClick={() => openPasteDialog(url)}
                       >
                         <ClipboardPaste className="size-3.5" />
@@ -1145,7 +1184,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                       <Button
                         variant="outline"
                         size="sm"
-                        className="gap-1.5"
+                        className="min-h-10 gap-1.5 sm:min-h-7"
                         onClick={() => (status.state === "scanning" ? cancelScan(url) : scanSource(url))}
                         disabled={status.state !== "scanning" && checkingAll}
                       >
@@ -1165,7 +1204,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                         <Button
                           variant="default"
                           size="sm"
-                          className="gap-1.5"
+                          className="min-h-10 gap-1.5 sm:min-h-7"
                           onClick={() => openPasteDialog(url)}
                         >
                           <ClipboardPaste className="size-3.5" />
@@ -1179,7 +1218,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                 {/* Full error text as its own row — touch users have no hover for a
                     title tooltip, so this can no longer be truncated-with-title only. */}
                 {status.state === "error" && (
-                  <div className={cn("px-3 pb-3", cantScan ? "text-amber-600 dark:text-amber-400" : "text-destructive")}>
+                  <div role="alert" className={cn("px-3 pb-3", cantScan ? "text-amber-600 dark:text-amber-400" : "text-destructive")}>
                     <p className="break-words text-xs">{status.message}</p>
                     {/* A site we can never fetch server-side is exactly what the
                         bookmarklet is for — offer the one-click install inline,
@@ -1298,7 +1337,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     aria-label={`Open ${o.label} page`}
-                                    className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                                    className="inline-flex min-h-10 items-center gap-0.5 text-primary hover:underline sm:min-h-0"
                                   >
                                     <ExternalLink className="size-3" />
                                     View offer
@@ -1355,7 +1394,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                     )}
 
                     {/* Add to calendar — personal by default, user can choose */}
-                    <div className="flex items-center gap-2 border-t border-border p-3">
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border p-3">
                       <Select
                         value={selectedCalendar[result.sourceUrl] || defaultCalendarId}
                         onValueChange={(v) => {
@@ -1363,7 +1402,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                             setSelectedCalendar((prev) => ({ ...prev, [result.sourceUrl]: v }));
                         }}
                       >
-                        <SelectTrigger className="h-8 w-44 text-xs">
+                        <SelectTrigger className="h-10 w-full text-xs sm:h-8 sm:w-44">
                           <SelectValue placeholder="Choose calendar">
                             {(value) => calendars.find((c) => c.id === value)?.name ?? "Choose calendar"}
                           </SelectValue>
@@ -1376,14 +1415,22 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                           ))}
                         </SelectContent>
                       </Select>
-                      {addedFor.has(result.sourceUrl) ? (
-                        <span className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
+                      {added[dealKey(result)] ? (
+                        <span className="flex min-h-10 items-center gap-1 text-xs text-green-600 dark:text-green-400 sm:min-h-0">
                           <CheckCircle2 className="size-3.5" /> Added
+                          {added[dealKey(result)].eventId && (
+                            <a
+                              href={eventHref(added[dealKey(result)].eventId!)}
+                              className="ml-1 inline-flex min-h-10 items-center text-primary hover:underline sm:min-h-0"
+                            >
+                              View event
+                            </a>
+                          )}
                         </span>
                       ) : (
                         <Button
                           size="sm"
-                          className="gap-1.5"
+                          className="min-h-10 gap-1.5 sm:min-h-7"
                           onClick={() => openPreview(result)}
                           disabled={addingFor === result.sourceUrl || !defaultCalendarId}
                         >
@@ -1412,10 +1459,10 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
               onChange={(e) => setNewSource(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addSource()}
               placeholder="https://store.example.com"
-              className="h-9 text-sm"
+              className="h-10 text-base sm:h-9 sm:text-sm"
               aria-label="Add discount source URL"
             />
-            <Button variant="outline" onClick={addSource} className="gap-1.5 shrink-0">
+            <Button variant="outline" onClick={addSource} className="h-10 gap-1.5 shrink-0 sm:h-8">
               <Plus className="size-4" /> Add source
             </Button>
           </div>
@@ -1434,7 +1481,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
       <BookmarkletInstall />
 
       {/* Preview the event before adding it to the calendar */}
-      <Dialog open={!!preview} onOpenChange={(o) => { if (!o) setPreview(null); }}>
+      <Dialog open={!!preview} onOpenChange={(o) => { if (!o) closePreview(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add discount to calendar</DialogTitle>
@@ -1454,9 +1501,9 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                 <div className="space-y-1">
                   <label className="text-xs text-muted-foreground">Time period</label>
                   <div className="flex items-center gap-2">
-                    <Input type="date" value={previewStart} max={previewEnd || undefined} onChange={(e) => setPreviewStart(e.target.value)} className="h-8 text-xs" />
+                    <Input type="date" value={previewStart} max={previewEnd || undefined} onChange={(e) => { setPreviewStart(e.target.value); void checkExisting(preview, e.target.value, previewEnd); }} className="h-10 text-base sm:h-8 sm:text-xs" />
                     <span className="text-xs text-muted-foreground">→</span>
-                    <Input type="date" value={previewEnd} min={previewStart || undefined} onChange={(e) => setPreviewEnd(e.target.value)} className="h-8 text-xs" />
+                    <Input type="date" value={previewEnd} min={previewStart || undefined} onChange={(e) => { setPreviewEnd(e.target.value); void checkExisting(preview, previewStart, e.target.value); }} className="h-10 text-base sm:h-8 sm:text-xs" />
                   </div>
                 </div>
 
@@ -1477,7 +1524,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                 <div className="space-y-1">
                   <label className="text-xs text-muted-foreground">Calendar</label>
                   <Select value={cal} onValueChange={(v) => { if (typeof v === "string") setSelectedCalendar((prev) => ({ ...prev, [preview.sourceUrl]: v })); }}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="h-10 w-full sm:h-8">
                       <SelectValue placeholder="Choose calendar">
                         {(value) => calendars.find((c) => c.id === value)?.name ?? "Choose calendar"}
                       </SelectValue>
@@ -1501,11 +1548,21 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
             );
           })()}
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setPreview(null)}>Cancel</Button>
-            <Button className="gap-1.5" onClick={confirmAdd} disabled={!!addingFor}>
-              {addingFor ? <Loader2 className="size-3.5 animate-spin" /> : <CalendarPlus className="size-3.5" />}
-              Add to calendar
-            </Button>
+            <Button variant="ghost" className="min-h-10 sm:min-h-8" onClick={closePreview}>Cancel</Button>
+            {existingEvent && existingEvent !== "checking" ? (
+              <a
+                href={eventHref(existingEvent.id, existingEvent.startTime)}
+                className={cn(buttonVariants({ variant: "default" }), "min-h-10 gap-1.5 sm:min-h-8")}
+              >
+                <CheckCircle2 className="size-3.5" />
+                Already in calendar — view event
+              </a>
+            ) : (
+              <Button className="min-h-10 gap-1.5 sm:min-h-8" onClick={confirmAdd} disabled={!!addingFor || existingEvent === "checking"}>
+                {addingFor || existingEvent === "checking" ? <Loader2 className="size-3.5 animate-spin" /> : <CalendarPlus className="size-3.5" />}
+                Add to calendar
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1557,7 +1614,7 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
                       if (pasteError) setPasteError(null);
                     }}
                     placeholder="Paste the page's HTML or its visible text here"
-                    className="h-40 resize-y font-mono text-xs"
+                    className="h-40 resize-y font-mono text-base sm:text-xs"
                     disabled={submitting}
                   />
                   <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -1578,9 +1635,9 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
             );
           })()}
           <DialogFooter>
-            <Button variant="ghost" onClick={closePasteDialog}>Cancel</Button>
+            <Button variant="ghost" className="min-h-10 sm:min-h-8" onClick={closePasteDialog}>Cancel</Button>
             <Button
-              className="gap-1.5"
+              className="min-h-10 gap-1.5 sm:min-h-8"
               onClick={() => pasteDialogFor && scanSource(pasteDialogFor, pasteContent)}
               disabled={!pasteContent.trim() || (pasteDialogFor ? statuses[pasteDialogFor]?.state === "scanning" : false)}
             >

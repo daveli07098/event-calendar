@@ -322,7 +322,8 @@ describe("DiscountSection", () => {
 
     render(<DiscountSection />);
 
-    await screen.findByText("marathonsports.hkstore.com");
+    // The shop name also appears in the Best deals overview, hence findAll.
+    await screen.findAllByText("marathonsports.hkstore.com");
     expect(screen.getAllByText("up to 70%").length).toBeGreaterThan(0);
     expect(screen.queryByText(/^until/i)).not.toBeInTheDocument();
   });

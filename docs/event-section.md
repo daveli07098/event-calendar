@@ -218,6 +218,55 @@ survived AND the headline has no `discountPercent`/`promoCode` either, there's n
 left backing `hasDiscount: true` — it's forced to `false, confidence: "low"` rather than
 surfacing an empty-but-confident sale. Both run in the scan route before the response is built.
 
+### Fallback aggregator sources (`via`)
+
+Some retailers can never be read server-side (Akamai walls) or yield no concrete offers.
+`src/lib/discounts/fallback-sources.ts` is a small hand-curated host -> `FallbackSource[]`
+table (`url`, `label`, `note`) of cashback/coupon aggregators (or, for puma, the real
+regional storefront). When the scan route hits a block/corporate-redirect/no-offer case for
+a listed host it scans the first fallback instead and stamps the result with
+`DiscountScanResult.via = { url, label, note }`; `DiscountSection` renders that as an amber
+"Via <label> — <note>" line since aggregator figures may be stale. Fallback pages often
+carry offers only in embedded JSON, which `src/lib/discounts/embedded.ts`
+(`extractEmbeddedPromoLines`) lifts into the prompt text alongside the visible text. Only
+one fallback is scanned per request.
+
+### Bookmarklet receiver & warning strip
+
+`BookmarkletInstall` offers a "Scan with Event Calendar" bookmarklet that opens
+`/tickets?section=discounts&receive=1` and `postMessage`s the shop tab's HTML. The receiver
+effect accepts exactly one validated `ec-discount-page` message (http(s) URL, size under
+the paste cap, URL host must equal `event.origin` host) and shows a strip — it never
+auto-scans, so no AI quota is spent without a click. At accept time `classifyReceivedPage`
+runs the same checks as the server:
+
+- **Normal page** -> "Received page from <host>" strip with "Scan now" / "Add as source & scan".
+- **Blocked** (`detectBlockReason`) -> amber warning: "<host> showed a block page instead of
+  the shop (<reason>)". `<reason>` is the actual wall found by `describeBlockMarker`
+  (Cloudflare challenge, Incapsula bot protection, captcha challenge, Akamai bot protection,
+  Access Denied). No "Scan now".
+- **Thin** (<100 readable chars, JS not finished) -> "hadn't finished loading" warning.
+
+In both warning cases, if `getFallbackSources(host)` has an entry the strip offers
+"Check via <label>" (a URL-only scan, no `pageContent`, so the server does its own fetch and
+fallback); with no fallback only "Dismiss" is shown.
+
+### Best deals, mobile layout & duplicate protection
+
+- **Best deals card** (`discount/BestDeals.tsx`) sits above Sources and lists every result
+  with `hasDiscount` across sources, hiding deals whose valid `endDate` has passed. Sort
+  toggle "Highest %" (`parsePercent`, headline or best offer) / "Ending soonest"; shows shop,
+  %, copyable promo code, days left and a link; empty state points at "Check all".
+- **Mobile**: interactive controls are >=40px tall below `sm` (`min-h-10 sm:min-h-*`), inputs
+  use `text-base` on mobile (no iOS zoom), the Sources header wraps at 384px, error rows are
+  `role="alert"`.
+- **No double-add**: `discount-added` (localStorage, newest 200) records added deals by
+  `dealKey()` (`src/lib/discounts/deal-key.ts`: source + promo + title + end date), keeping
+  the created event id for a "View event" link. Opening the Add dialog (and editing its
+  dates) also queries `GET /api/events?start&end` for a same-title all-day event
+  overlapping the dates; a match swaps the Add button for "Already in calendar — view
+  event". The lookup fails open (errors leave Add available).
+
 ### Client persistence & custom sources
 
 `DiscountSection` uses two `localStorage` keys: `discount-sources` (custom source URLs,
@@ -246,7 +295,7 @@ throughout, never the source of truth once the server is reachable.
 
 **Quota gating**: every scan calls `checkRemainingAiLimit(uid)` before fetching and
 `incrementAiLimit(uid)` after a successful AI call (`src/lib/ai/quota.ts`) — a shared
-per-user daily budget (`AI_DAILY_LIMIT = 250`) covering *all* AI features (ticket
+per-user daily budget (`AI_DAILY_LIMIT = 500`) covering *all* AI features (ticket
 scraping, discount scanning, category detection, …), DB-backed with an in-memory
 fallback, resetting at midnight HKT regardless of server TZ. Exhausting it returns `429`
 with `resetAt`, surfaced to the client via `onQuotaUpdate`.
@@ -325,6 +374,23 @@ venue text resolving to a config directly).
 considered in both matching passes above. To make a venue render a built-in seat map,
 its name or an alias must contain a string from the matching
 `VenueSeatMapConfig.aliases` in `src/lib/venue-seatmap/venues/`.
+
+### Venue directory editing, search and draft queue
+
+- **Edit** — `PATCH /api/venues/[id]` (auth required, partial update): `name` non-empty
+  (case-insensitive duplicate -> 409), `aliases` string[] trimmed/de-duped, max 20, `tags`
+  likewise (max 30), `address` (blank -> null), `city`/`country` non-empty. Matching stays by
+  text at read time, so renaming or changing aliases immediately re-attaches events; no FK.
+  `VenueSection` has an inline Edit form with alias chips. Venues that resolve to a built-in
+  registry config (`builtInConfigFor`) get no Edit button (read-only in the UI).
+- **Load errors** — a failed `/api/venues` fetch shows an error state with Retry rather than
+  "No venues yet". A search box filters by name, alias, city or tag.
+- **Draft queue** — a banner counts venues whose seat map status is `draft` ("N seat maps
+  awaiting approval"); the **Drafts** chip narrows the list to them and opens + scrolls to
+  their seat-map panels. "Remove plan" on its own only exists while no map is saved: the only
+  endpoint is `DELETE /api/venues/[id]/seatmap`, which clears every `seatMap*` field.
+- **Ticket hint** — `VenueSeatMapHint` in `TicketSection` matches against the built-in registry
+  plus approved DB configs (`useVenueSeatMaps().approvedConfigs`), same as `EventModal`.
 
 ### 3D bowl view (`SeatMap3D`)
 
