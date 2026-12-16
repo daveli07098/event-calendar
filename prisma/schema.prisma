@@ -145,6 +145,14 @@ model EventBookmark {
   userId    String
   eventId   String
   countdown Boolean  @default(false) // pinned as a countdown card on the home dashboard
+  // "My ticket": per-user ticket state (see src/lib/bookmark-ticket.ts). "skipped" keeps
+  // the bookmark but drops it from Home Reminders, push reminders and the ICS feed.
+  status    String   @default("want") // "want" | "got" | "skipped"
+  pricePaid Decimal? @db.Decimal(10, 2) // per ticket; total = pricePaid × quantity
+  currency  String?  // ISO code; the UI defaults to HKD
+  seat      String?  // per-user seat (the event's own "Seat:" line is shared by every member)
+  quantity  Int?
+  note      String?
   createdAt DateTime @default(now())
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)

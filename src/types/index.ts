@@ -103,6 +103,8 @@ export interface BookmarkedEvent {
   allDay: boolean;
   calendarName: string;
   calendarColor: string;
+  /** "My ticket" status on the bookmark (want | got | skipped); absent on older payloads. */
+  status?: "want" | "got" | "skipped";
 }
 
 export interface EventFormData {

@@ -9,6 +9,7 @@ import { dayKey, type AgendaEvent } from "@/lib/agenda";
 import { urlFromText } from "@/lib/notes";
 import { buttonVariants } from "@/components/ui/button";
 import { useNow } from "@/hooks/useNow";
+import type { TicketSummary } from "@/lib/bookmark-ticket";
 import { TicketSalesSection } from "./TicketSalesSection";
 import { RemindersSection } from "./RemindersSection";
 import { PersonalSection } from "./PersonalSection";
@@ -36,6 +37,8 @@ interface HomeDashboardProps {
   countdowns: HomeBookmark[];
   bookmarks: HomeBookmark[];
   notes: HomeNote[];
+  /** "Tickets I hold" over every future got-ticket bookmark (server-computed). */
+  tickets?: TicketSummary;
 }
 
 const TICK_MS = 60_000;
@@ -266,6 +269,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
           <RemindersSection
             bookmarks={bookmarks}
             pinned={pinned}
+            tickets={props.tickets}
             now={now}
             timeZone={timeZone}
             onOpen={openEvent}

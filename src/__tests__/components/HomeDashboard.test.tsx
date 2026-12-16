@@ -210,6 +210,42 @@ describe("HomeDashboard sections", () => {
     expect(push).toHaveBeenCalledWith("/calendar?event=s1&date=2026-11-05");
   });
 
+  it("shows a ticket status chip per reminder, hides skipped ones and prints the held-tickets line", () => {
+    const bm = (eventId: string, title: string, status: "want" | "got" | "skipped", countdown = false) => ({
+      eventId, title, start: "2026-10-28T11:00:00Z", allDay: false, color: "#a0f", countdown, status,
+    });
+    const skipped = bm("c", "Skipped gig", "skipped", true);
+    render(
+      <HomeDashboard
+        {...base}
+        bookmarks={[bm("a", "Got gig", "got"), bm("b", "Maybe gig", "want"), skipped]}
+        countdowns={[skipped]}
+        tickets={{ count: 3, totals: [{ currency: "HKD", amount: 2640 }] }}
+      />,
+    );
+    const reminders = within(section("Reminders"));
+    const rows = reminders.getAllByTestId("reminder-row");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("🎟 GotGot gig"),
+      expect.stringContaining("👀 WantMaybe gig"),
+    ]);
+    expect(reminders.queryByText("Skipped gig")).toBeNull();
+    expect(reminders.queryByTestId("countdown-tile")).toBeNull(); // a skipped pin is hidden too
+    expect(reminders.getByTestId("tickets-held").textContent).toBe("Tickets I hold: 3 · HK$2,640 total");
+  });
+
+  it("shows the held-tickets line even when no reminder falls in the agenda window", () => {
+    render(<HomeDashboard {...base} tickets={{ count: 1, totals: [] }} />);
+    const reminders = within(section("Reminders"));
+    expect(reminders.getByTestId("tickets-held").textContent).toBe("Tickets I hold: 1");
+    expect(reminders.getByText("No bookmarked events coming up")).toBeTruthy();
+  });
+
+  it("omits the held-tickets line when there are none", () => {
+    render(<HomeDashboard {...base} tickets={{ count: 0, totals: [] }} />);
+    expect(screen.queryByTestId("tickets-held")).toBeNull();
+  });
+
   it("deep-links a personal event to its own day", () => {
     render(<HomeDashboard {...base} events={[ev("Dinner", "My Calendar", "2026-10-28T11:00:00Z")]} />);
     fireEvent.click(within(section("Personal")).getByText("Dinner"));

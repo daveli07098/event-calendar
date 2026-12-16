@@ -18,7 +18,7 @@ export default async function HomePage() {
   await ensureSiteCalendarMembership(userId);
 
   const now = new Date();
-  const { user, events, explorer, bookmarks, notes } = await loadHomeData(userId, now);
+  const { user, events, explorer, bookmarks, tickets, notes } = await loadHomeData(userId, now);
 
   const theme = (user?.themeSettings ?? null) as Partial<Theme> | null;
   const timeZone = theme?.timeZone || DEFAULT_TIME_ZONE;
@@ -33,6 +33,7 @@ export default async function HomePage() {
     countdown: b.countdown,
     location: b.event.location ?? null,
     category: b.event.category ?? null,
+    status: b.status,
   }));
   const homeNotes: HomeNote[] = notes.map((n) => ({ id: n.id, text: n.text, url: n.url }));
 
@@ -47,6 +48,7 @@ export default async function HomePage() {
         countdowns={homeBookmarks.filter((b) => b.countdown)}
         bookmarks={homeBookmarks}
         notes={homeNotes}
+        tickets={tickets}
       />
     </main>
   );

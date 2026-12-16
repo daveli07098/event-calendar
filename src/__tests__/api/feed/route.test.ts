@@ -38,8 +38,14 @@ describe("GET /api/feed/[token]", () => {
     // Eligibility: anything off the Explorer, or bookmarked by this user.
     expect(where.OR).toEqual([
       { calendar: { name: { notIn: ["event-explorer", "event-reminders"] } } },
-      { bookmarks: { some: { userId: "u1" } } },
+      { bookmarks: { some: { userId: "u1", status: { not: "skipped" } } } },
     ]);
+  });
+
+  it("a skipped bookmark does not pull an Explorer event into the feed", async () => {
+    await call("tok");
+    const bookmarkClause = m.eventFind.mock.calls[0][0].where.OR[1];
+    expect(bookmarkClause.bookmarks.some.status).toEqual({ not: "skipped" });
   });
 
   it("drops period events the user scheduled a visit for on their own visible calendar", async () => {

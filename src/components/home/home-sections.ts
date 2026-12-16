@@ -9,6 +9,7 @@ import {
   type AgendaEvent,
 } from "@/lib/agenda";
 import { calendarKind, type CalendarKind } from "@/lib/calendar-names";
+import type { TicketStatus } from "@/lib/bookmark-ticket";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -167,6 +168,13 @@ export interface HomeBookmark {
   countdown: boolean;
   location?: string | null;
   category?: string | null;
+  /** "My ticket" status; missing reads as "want". */
+  status?: TicketStatus;
+}
+
+/** Skipped bookmarks stay bookmarked but never show under Reminders. */
+export function notSkipped(b: Pick<HomeBookmark, "status">): boolean {
+  return b.status !== "skipped";
 }
 
 /** Whole calendar days from `now` to the event's start day, in timeZone. */
@@ -198,9 +206,10 @@ export function countdownLabel(
   return `in ${days} days`;
 }
 
-/** Bookmarks listed under Reminders: not finished, starting within AGENDA_DAYS. */
+/** Bookmarks listed under Reminders: not skipped, not finished, starting within AGENDA_DAYS. */
 export function upcomingReminders(bookmarks: HomeBookmark[], now: Date, timeZone: string): HomeBookmark[] {
   return bookmarks
+    .filter(notSkipped)
     .filter((b) => (b.end ? new Date(b.end).getTime() > now.getTime() : daysUntil(b.start, now, timeZone) >= 0))
     .filter((b) => daysUntil(b.start, now, timeZone) < AGENDA_DAYS)
     .sort((a, b) => a.start.localeCompare(b.start));

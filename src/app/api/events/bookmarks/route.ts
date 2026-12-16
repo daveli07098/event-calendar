@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { toTicketStatus } from "@/lib/bookmark-ticket";
 
 /**
  * List the current user's bookmarked events across ALL their calendars
@@ -43,6 +44,7 @@ export async function GET() {
       allDay: b.event.allDay,
       calendarName: b.event.calendar.name,
       calendarColor: b.event.calendar.color,
+      status: toTicketStatus(b.status),
     }))
   );
 }

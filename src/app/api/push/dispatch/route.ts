@@ -86,9 +86,13 @@ async function handle(req: NextRequest) {
           },
         },
         calendarMemberships: { select: { calendarId: true, calendar: { select: { name: true } } } },
-        // Only bookmarks whose event overlaps the dispatch window can be due.
+        // Only bookmarks whose event overlaps the dispatch window can be due. A "skipped"
+        // bookmark (My ticket) doesn't count as bookmarked for reminders.
         eventBookmarks: {
-          where: { event: { startTime: { lt: windowEnd }, endTime: { gt: windowStart } } },
+          where: {
+            status: { not: "skipped" },
+            event: { startTime: { lt: windowEnd }, endTime: { gt: windowStart } },
+          },
           select: { eventId: true },
         },
       },

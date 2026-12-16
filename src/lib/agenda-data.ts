@@ -7,6 +7,7 @@ import {
 } from "@/lib/calendar-names";
 import { extractSalePlatform, extractTicketUrl } from "@/lib/ticket-url";
 import { AGENDA_DAYS, type AgendaEvent } from "@/lib/agenda";
+import { decimalToNumber, ticketSummary, toTicketStatus, type TicketStatus, type TicketSummary } from "@/lib/bookmark-ticket";
 
 export function toAgendaEvent(e: {
   id: string;
@@ -74,6 +75,8 @@ export const HOME_EXPLORER_DAYS = 7;
 const HOME_EXPLORER_TAKE = 40;
 /** Upper bound on bookmarks (Reminders section, incl. pinned countdowns). */
 const HOME_BOOKMARK_TAKE = 30;
+/** Upper bound on got-ticket bookmarks summed for "Tickets I hold". */
+const HOME_TICKET_TAKE = 500;
 
 const agendaEventSelect = {
   id: true,
@@ -91,6 +94,8 @@ const agendaEventSelect = {
 export interface HomeBookmarkRow {
   event: AgendaEvent;
   countdown: boolean;
+  /** "My ticket" status; skipped bookmarks are never returned (hidden from Reminders). */
+  status: TicketStatus;
 }
 
 export interface HomeData {
@@ -101,6 +106,8 @@ export interface HomeData {
   explorer: AgendaEvent[];
   /** Upcoming bookmarks within AGENDA_DAYS, plus pinned countdowns at any distance. */
   bookmarks: HomeBookmarkRow[];
+  /** "Tickets I hold": got-status bookmarks on events that haven't ended, any distance ahead. */
+  tickets: TicketSummary;
   notes: { id: string; text: string; url: string | null }[];
 }
 
@@ -119,7 +126,7 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
   const bookmarkReadable = { calendar: { OR: [{ userId }, { members: { some: { userId } } }] } };
   const explorerNames = [...EXPLORER_CALENDAR_NAMES];
 
-  const [user, events, explorer, bookmarks, notes, visits] = await Promise.all([
+  const [user, events, explorer, bookmarks, notes, visits, held] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { name: true, themeSettings: true } }),
     prisma.event.findMany({
       where: {
@@ -153,10 +160,13 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
     prisma.eventBookmark.findMany({
       where: {
         userId,
+        // Skipped (My ticket) stays bookmarked but is hidden from Reminders; filtered here so
+        // it can't eat into the cap.
+        status: { not: "skipped" },
         event: { endTime: { gte: now }, ...bookmarkReadable },
         OR: [{ countdown: true }, { event: { startTime: { lt: agendaEnd } } }],
       },
-      select: { countdown: true, event: { select: agendaEventSelect } },
+      select: { countdown: true, status: true, event: { select: agendaEventSelect } },
       // Pinned countdowns first so the cap can never drop one; the client re-sorts by start.
       orderBy: [{ countdown: "desc" }, { event: { startTime: "asc" } }],
       take: HOME_BOOKMARK_TAKE,
@@ -173,6 +183,13 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
       where: { sourceEventId: { not: null }, calendar: { userId } },
       select: { sourceEventId: true },
     }),
+    // Separate from the windowed/capped Reminders query so the total covers every
+    // future ticket, not just the next AGENDA_DAYS.
+    prisma.eventBookmark.findMany({
+      where: { userId, status: "got", event: { endTime: { gte: now }, ...bookmarkReadable } },
+      select: { status: true, pricePaid: true, quantity: true, currency: true },
+      take: HOME_TICKET_TAKE,
+    }),
   ]);
 
   const visited = new Set(visits.map((v) => v.sourceEventId));
@@ -184,7 +201,8 @@ export async function loadHomeData(userId: string, now: Date): Promise<HomeData>
     explorer: explorer.filter(notVisited).map(toAgendaEvent),
     bookmarks: bookmarks
       .filter((b) => notVisited(b.event))
-      .map((b) => ({ event: toAgendaEvent(b.event), countdown: b.countdown })),
+      .map((b) => ({ event: toAgendaEvent(b.event), countdown: b.countdown, status: toTicketStatus(b.status) })),
+    tickets: ticketSummary(held.map((h) => ({ ...h, pricePaid: decimalToNumber(h.pricePaid) }))),
     notes,
   };
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EventModal } from "@/components/events/EventModal";
@@ -342,5 +342,38 @@ describe("EventModal", () => {
       expect(screen.getByText(/discard unsaved changes/i)).toBeInTheDocument();
       expect(baseProps.onOpenChange).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("EventModal — My ticket", () => {
+  const props = {
+    open: true,
+    onOpenChange: vi.fn(),
+    calendars,
+    defaultCalendarId: "cal-1",
+    onSave: vi.fn().mockResolvedValue(undefined),
+    onDelete: vi.fn().mockResolvedValue(undefined),
+    event: existingEvent,
+    onBookmarkToggle: vi.fn().mockResolvedValue(undefined),
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ bookmarked: true }) })),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the block on a bookmarked event, outside the read-only dimming", async () => {
+    render(<EventModal {...props} readOnly bookmarked />);
+    const block = await screen.findByTestId("my-ticket");
+    expect(block.closest(".pointer-events-none")).toBeNull();
+    await waitFor(() => expect(within(block).getByRole("button", { name: /Got ticket/ })).toBeEnabled());
+  });
+
+  it("hides the block when the event isn't bookmarked", () => {
+    render(<EventModal {...props} bookmarked={false} />);
+    expect(screen.queryByTestId("my-ticket")).toBeNull();
   });
 });

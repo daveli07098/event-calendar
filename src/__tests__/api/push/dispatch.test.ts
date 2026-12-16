@@ -265,5 +265,12 @@ describe("push dispatch", () => {
       expect(bm.where.event.startTime.lt).toEqual(new Date("2026-11-11T02:05:00Z"));
       expect(bm.where.event.endTime.gt).toEqual(new Date("2026-11-08T13:05:00Z"));
     });
+
+    it("ignores bookmarks marked skipped (My ticket)", async () => {
+      m.userFind.mockResolvedValue([]);
+      await call(good);
+      const bm = m.userFind.mock.calls[0][0].select.eventBookmarks;
+      expect(bm.where.status).toEqual({ not: "skipped" });
+    });
   });
 });

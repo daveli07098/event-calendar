@@ -42,10 +42,20 @@ beforeEach(() => {
     if (where.calendar?.AND) return Promise.resolve([period, other]); // Explorer strip query
     return Promise.resolve([period, visit, sale]); // sale + personal query (period as if shared privately)
   });
-  prismaMock.eventBookmark.findMany.mockResolvedValue([
-    { countdown: true, event: period },
-    { countdown: false, event: visit },
-  ]);
+  prismaMock.eventBookmark.findMany.mockImplementation(({ where }: { where: { status?: unknown } }) => {
+    if (where.status === "got") {
+      // "Tickets I hold" query: Decimal columns arrive as objects.
+      return Promise.resolve([
+        { status: "got", pricePaid: { toString: () => "880.50" }, quantity: 2, currency: "HKD" },
+        { status: "got", pricePaid: null, quantity: null, currency: null },
+        { status: "got", pricePaid: { toString: () => "50" }, quantity: 1, currency: "USD" },
+      ]);
+    }
+    return Promise.resolve([
+      { countdown: true, status: "want", event: period },
+      { countdown: false, status: "got", event: visit },
+    ]);
+  });
 });
 
 describe("loadHomeData", () => {
@@ -68,6 +78,24 @@ describe("loadHomeData", () => {
     expect(visitQuery?.[0]).toEqual({
       where: { sourceEventId: { not: null }, calendar: { userId: "user-1" } },
       select: { sourceEventId: true },
+    });
+  });
+
+  it("excludes skipped bookmarks from Reminders and carries the status", async () => {
+    const data = await loadHomeData("user-1", NOW);
+    const reminderQuery = prismaMock.eventBookmark.findMany.mock.calls.find(([a]) => a.where.status !== "got");
+    expect(reminderQuery?.[0].where.status).toEqual({ not: "skipped" });
+    expect(data.bookmarks.map((b) => [b.event.id, b.status])).toEqual([["visit", "got"]]);
+  });
+
+  it("sums got tickets across all future events, per currency", async () => {
+    const data = await loadHomeData("user-1", NOW);
+    const ticketQuery = prismaMock.eventBookmark.findMany.mock.calls.find(([a]) => a.where.status === "got");
+    expect(ticketQuery?.[0].where.event.endTime).toEqual({ gte: NOW });
+    expect(ticketQuery?.[0].where.event.startTime).toBeUndefined(); // not limited to the agenda window
+    expect(data.tickets).toEqual({
+      count: 4,
+      totals: [{ currency: "HKD", amount: 1761 }, { currency: "USD", amount: 50 }],
     });
   });
 });

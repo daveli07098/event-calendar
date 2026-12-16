@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Bookmark, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { BookmarkedEvent } from "@/types";
+import { ticketChipLabel } from "@/lib/bookmark-ticket";
 
 /** Rows per page in the popover list. */
 const PAGE_SIZE = 8;
@@ -95,6 +96,17 @@ export function BookmarkPopover({ bookmarks, onSelect }: BookmarkPopoverProps) {
                     }`}
                   >
                     {b.title}
+                  </span>
+                  {/* My ticket status — same wording as Home Reminders */}
+                  <span
+                    data-testid="ticket-status"
+                    className={`text-[10px] rounded-full px-1.5 py-px leading-tight shrink-0 ${
+                      b.status === "got"
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {ticketChipLabel(b.status)}
                   </span>
                   {isPast ? (
                     <span className="text-[10px] text-muted-foreground border border-border rounded px-1 py-0 leading-tight shrink-0">

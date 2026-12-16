@@ -1,24 +1,44 @@
 import { Pin, PinOff } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ticketChipLabel, ticketSummaryLine, type TicketSummary } from "@/lib/bookmark-ticket";
 import { DayGroup, EventRow, HomeSection } from "./HomeSection";
 import {
-  countdownLabel, dayHeading, groupByDay, listDay, subLabel, timeLabel, upcomingReminders, type HomeBookmark,
+  countdownLabel, dayHeading, groupByDay, listDay, notSkipped, subLabel, timeLabel, upcomingReminders,
+  type HomeBookmark,
 } from "./home-sections";
 
 const MAX_COUNTDOWNS = 4;
 
+/** "🎟 Got" / "👀 Want" pill in front of a reminder's title (skipped rows never reach here). */
+function StatusChip({ status }: { status: HomeBookmark["status"] }) {
+  const got = status === "got";
+  return (
+    <span
+      data-testid="ticket-status"
+      className={cn(
+        "mr-1.5 inline-block rounded-full px-1.5 py-px align-[1px] text-[10px] font-medium leading-tight",
+        got ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {ticketChipLabel(status)}
+    </span>
+  );
+}
+
 /** 🔔 Bookmarked events: pinned countdown tiles on top, then the upcoming ones by day. */
 export function RemindersSection({
-  bookmarks, pinned, now, timeZone, onOpen, onToggleCountdown,
+  bookmarks, pinned, tickets, now, timeZone, onOpen, onToggleCountdown,
 }: {
   bookmarks: HomeBookmark[];
   pinned: HomeBookmark[];
+  tickets?: TicketSummary;
   now: Date;
   timeZone: string;
   onOpen: (id: string, startIso: string) => void;
   onToggleCountdown: (b: HomeBookmark, countdown: boolean) => void;
 }) {
-  const shownPins = pinned.slice(0, MAX_COUNTDOWNS);
+  const shownPins = pinned.filter(notSkipped).slice(0, MAX_COUNTDOWNS);
+  const held = tickets ? ticketSummaryLine(tickets) : null;
   const upcoming = upcomingReminders(bookmarks, now, timeZone);
   const days = groupByDay(upcoming, (b) => listDay(b, now, timeZone));
 
@@ -28,9 +48,15 @@ export function RemindersSection({
       emoji="🔔"
       title="Reminders"
       count={upcoming.length}
-      isEmpty={shownPins.length === 0 && upcoming.length === 0}
+      // Held tickets can all be beyond the agenda window; the summary line still shows.
+      isEmpty={shownPins.length === 0 && upcoming.length === 0 && !held}
       empty="Bookmark an event in the calendar to get reminded about it"
     >
+      {held && (
+        <p data-testid="tickets-held" className="mb-2 text-xs text-muted-foreground">
+          {held}
+        </p>
+      )}
       {shownPins.length > 0 && (
         <ul aria-label="Countdowns" className="mb-3 grid grid-cols-2 gap-2">
           {shownPins.map((p) => (
@@ -73,7 +99,7 @@ export function RemindersSection({
                 testId="reminder-row"
                 color={b.color}
                 time={timeLabel(b, now, timeZone)}
-                title={b.title}
+                title={<><StatusChip status={b.status} />{b.title}</>}
                 sub={subLabel(b, now, timeZone)}
                 chip={countdownLabel(b, now, timeZone)}
                 onClick={() => onOpen(b.eventId, b.start)}

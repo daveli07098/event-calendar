@@ -38,6 +38,7 @@ import { describeVenueTime } from "@/lib/event-timezone";
 import { dayKey, eventDaySpan, formatDaySpanLabel } from "@/lib/agenda";
 import { parseSeat } from "@/lib/seat-parse";
 import { SeatBreakdown } from "@/components/events/SeatBreakdown";
+import { MyTicketBlock } from "@/components/events/MyTicketBlock";
 import { useVenueSeatMaps } from "@/lib/venue-seatmap/use-venue-seatmaps";
 import type { VenueSeatMapConfig } from "@/lib/venue-seatmap/types";
 import dynamic from "next/dynamic";
@@ -753,6 +754,12 @@ export function EventModal({
                 </Button>
               </div>
             </div>
+          )}
+          {/* My ticket — per-user state on the bookmark, so outside the read-only dimming
+              (viewers can bookmark too). Mounted only once the bookmark exists (not while
+              the toggle is in flight) and keyed by event so drafts never cross events. */}
+          {event && onBookmarkToggle && isBookmarked && !bookmarkBusy && (
+            <MyTicketBlock key={event.id} eventId={event.id} eventSeat={seat.trim() || undefined} />
           )}
           {/* Dimming overlay for read-only — wraps all fields */}
           <div className={readOnly ? "opacity-60 pointer-events-none select-none flex flex-col gap-4" : "contents"}>

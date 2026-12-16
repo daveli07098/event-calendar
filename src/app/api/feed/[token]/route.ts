@@ -35,10 +35,11 @@ export async function GET(
         ],
       },
       // Reminder channels cover sale-ticket + personal calendars and bookmarked events;
-      // Event Explorer events (either name) only appear once the user bookmarks them.
+      // Event Explorer events (either name) only appear once the user bookmarks them;
+      // a bookmark marked "skipped" (My ticket) doesn't count.
       OR: [
         { calendar: { name: { notIn: [...EXPLORER_CALENDAR_NAMES] } } },
-        { bookmarks: { some: { userId: user.id } } },
+        { bookmarks: { some: { userId: user.id, status: { not: "skipped" } } } },
       ],
       // A period event the user scheduled a visit for (visit on their own visible calendar,
       // so it is in this feed) is represented by the visit; drop the period.

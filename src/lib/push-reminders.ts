@@ -43,6 +43,8 @@ export interface PushPayload {
  * Reminder channels (push and the ICS feed) cover only ticket sales, the
  * user's personal calendars, and events the user bookmarked. Browsing the
  * Event Explorer is not a subscription: its events need a bookmark.
+ * `bookmarked` must be false for a bookmark whose ticket status is "skipped" —
+ * callers exclude those at query time (push dispatch + ICS feed).
  */
 export function reminderEligible(calendarName: string | null | undefined, bookmarked: boolean): boolean {
   return bookmarked || calendarKind(calendarName) !== "explorer";
