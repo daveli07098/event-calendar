@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
-import { Plus, Trash2, Building2, Loader2, FolderSync, MapPin, ImagePlus, X, ChevronDown, ChevronUp, Armchair, Ticket, ExternalLink } from "lucide-react";
+import { Plus, Trash2, Building2, Loader2, FolderSync, MapPin, ImagePlus, X, ChevronDown, ChevronUp, Armchair, Ticket, ExternalLink, Pencil, Search, AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +51,23 @@ function builtInConfigFor(v: Venue): VenueSeatMapConfig | null {
   return matchVenueConfig(v.name) ?? v.aliases.map((a) => matchVenueConfig(a)).find(Boolean) ?? null;
 }
 
+/** Case-insensitive match of a search query against a venue's name, aliases, city and tags. */
+function venueMatchesQuery(v: Venue, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [v.name, v.city, ...v.aliases, ...v.tags].some((t) => t.toLowerCase().includes(q));
+}
+
+interface EditForm {
+  name: string;
+  address: string;
+  city: string;
+  country: string;
+  tags: string;
+  aliases: string[];
+  aliasInput: string;
+}
+
 /** Device-timezone date/time for the venue events disclosure: date only for
  * all-day events, date + time otherwise. */
 function formatEventWhen(ev: VenueEventSummary): string {
@@ -64,6 +81,14 @@ function formatEventWhen(ev: VenueEventSummary): string {
 export function VenueSection() {
   const [venues, setVenues] = useState<Venue[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [query, setQuery] = useState("");
+  const [draftsOnly, setDraftsOnly] = useState(false);
+  const [scrollToVenueId, setScrollToVenueId] = useState<string | null>(null);
+  // Inline edit form (one venue at a time). Built-in registry venues are never editable.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
@@ -107,15 +132,28 @@ export function VenueSection() {
       .catch(() => setEventsError("Failed to load venue event activity"));
   }, []);
 
-  useEffect(() => {
-    fetch("/api/venues")
-      .then((r) => r.json())
+  const loadVenues = useCallback(() => {
+    setLoading(true);
+    setLoadError(false);
+    return fetch("/api/venues")
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((d) => setVenues(Array.isArray(d) ? d : []))
-      .catch(() => toast.error("Failed to load venues"))
+      .catch(() => {
+        setLoadError(true);
+        toast.error("Failed to load venues");
+      })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reflecting the start of an async load
+    loadVenues();
     // Fetched in parallel with the venue list above, not chained after it.
     refreshVenueEvents();
-  }, [refreshVenueEvents]);
+  }, [loadVenues, refreshVenueEvents]);
 
   const handleAdd = async () => {
     if (!form.name.trim()) return;
@@ -264,6 +302,93 @@ export function VenueSection() {
     });
   };
 
+  const startEdit = (v: Venue) => {
+    setEditingId(v.id);
+    setEditForm({
+      name: v.name,
+      address: v.address ?? "",
+      city: v.city,
+      country: v.country,
+      tags: v.tags.join(", "),
+      aliases: [...v.aliases],
+      aliasInput: "",
+    });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditForm(null);
+  };
+
+  /** Commits whatever is typed in the alias box as a chip (trimmed, case-insensitive de-dupe). */
+  const withPendingAlias = (f: EditForm): EditForm => {
+    const a = f.aliasInput.trim();
+    if (!a || f.aliases.some((x) => x.toLowerCase() === a.toLowerCase())) return { ...f, aliasInput: "" };
+    return { ...f, aliases: [...f.aliases, a], aliasInput: "" };
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingId || !editForm) return;
+    const f = withPendingAlias(editForm);
+    if (!f.name.trim()) return;
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`/api/venues/${editingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: f.name.trim(),
+          address: f.address.trim() || null,
+          city: f.city.trim() || "Hong Kong",
+          country: f.country.trim() || "HK",
+          aliases: f.aliases,
+          tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Failed to save venue");
+      setVenues((prev) =>
+        prev.map((v) => (v.id === editingId ? { ...v, ...data } : v)).sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      toast.success(`Venue "${data.name}" updated`);
+      cancelEdit();
+      // Matching is by text at read time, so a rename/alias change moves events between venues.
+      refreshVenueEvents();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to save venue");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const draftVenueIds = venues
+    .filter((v) => seatMapStatusOf(builtInConfigFor(v), seatMapEntryFor(v.id)) === "draft")
+    .map((v) => v.id);
+  const draftCount = draftVenueIds.length;
+
+  // Filtering to drafts opens (and mounts) each draft venue's seat-map panel and scrolls to the first.
+  const toggleDraftsOnly = () => {
+    if (draftsOnly) {
+      setDraftsOnly(false);
+      return;
+    }
+    setDraftsOnly(true);
+    setMountedSeatMaps((prev) => new Set([...prev, ...draftVenueIds]));
+    setOpenSeatMaps((prev) => new Set([...prev, ...draftVenueIds]));
+    setScrollToVenueId(draftVenueIds[0] ?? null);
+  };
+
+  useEffect(() => {
+    if (!scrollToVenueId) return;
+    document.getElementById(`venue-card-${scrollToVenueId}`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot scroll request
+    setScrollToVenueId(null);
+  }, [scrollToVenueId]);
+
+  const visibleVenues = venues.filter(
+    (v) => venueMatchesQuery(v, query) && (!draftsOnly || draftVenueIds.includes(v.id)),
+  );
+
   // Human-confirmed path for turning an unmatched event location into a directory
   // entry — never auto-created. Refreshes both fetches so the new venue and the
   // (now smaller) unmatched list show up immediately.
@@ -365,11 +490,51 @@ export function VenueSection() {
         </div>
       )}
 
+      {/* Draft queue — seat maps saved as draft that still need a human to approve them */}
+      {!loadError && draftCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm" data-testid="draft-queue">
+          <Armchair className="size-4 text-amber-600 dark:text-amber-400" />
+          <span>{draftCount} seat map{draftCount > 1 ? "s" : ""} awaiting approval</span>
+          <button
+            type="button"
+            onClick={toggleDraftsOnly}
+            aria-pressed={draftsOnly}
+            className={`ml-auto inline-flex min-h-10 items-center rounded-full border px-3 text-xs font-medium transition-colors md:min-h-8 ${
+              draftsOnly ? "border-amber-600 bg-amber-500/20 text-amber-700 dark:text-amber-300" : "border-border bg-card text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Drafts
+          </button>
+        </div>
+      )}
+
+      {!loadError && venues.length > 0 && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search venues by name, alias, city or tag"
+            aria-label="Search venues"
+            className="h-10 pl-9 text-base md:text-sm"
+          />
+        </div>
+      )}
+
       {/* Venue list */}
       {loading ? (
         <div className="flex items-center gap-2 py-12 justify-center text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
           <span className="text-sm">Loading venues…</span>
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="flex flex-col items-center gap-3 py-16 text-center text-muted-foreground">
+          <AlertCircle className="size-10 text-destructive/60" />
+          <p className="text-sm">Couldn&apos;t load the venue directory.</p>
+          <Button variant="outline" size="sm" className="min-h-10 gap-1.5 md:min-h-8" onClick={() => loadVenues()}>
+            <RefreshCw className="size-4" /> Retry
+          </Button>
         </div>
       ) : venues.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
@@ -391,7 +556,12 @@ export function VenueSection() {
             }}
           />
 
-          {venues.map((v) => {
+          {visibleVenues.length === 0 && (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              {draftsOnly && !query.trim() ? "No draft seat maps." : "No venues match your search."}
+            </p>
+          )}
+          {visibleVenues.map((v) => {
             const imagesExpanded = expandedImages.has(v.id);
             const activity = eventsByVenue.get(v.id);
             const upcoming = activity?.upcoming ?? [];
@@ -402,15 +572,15 @@ export function VenueSection() {
             const seatMapOpen = openSeatMaps.has(v.id);
             const seatMapPanelId = `venue-seatmap-panel-${v.id}`;
             return (
-              <div key={v.id} className="rounded-lg border border-border bg-card overflow-hidden">
+              <div key={v.id} id={`venue-card-${v.id}`} className="rounded-lg border border-border bg-card overflow-hidden">
                 {/* Venue header row */}
                 <div className="flex items-start gap-3 px-4 py-3 group">
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-foreground">{v.name}</p>
-                    {v.address && <p className="text-xs text-muted-foreground mt-0.5">{v.address}, {v.city}</p>}
+                    <p className="font-medium text-foreground break-words [overflow-wrap:anywhere]">{v.name}</p>
+                    {v.address && <p className="text-xs text-muted-foreground mt-0.5 break-words">{v.address}, {v.city}</p>}
                     {!v.address && v.city && <p className="text-xs text-muted-foreground mt-0.5">{v.city}</p>}
                     {v.aliases.length > 0 && (
-                      <p className="text-xs text-muted-foreground mt-0.5 italic">aka {v.aliases.join(", ")}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5 italic break-words">aka {v.aliases.join(", ")}</p>
                     )}
                     {v.tags.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">
@@ -436,7 +606,7 @@ export function VenueSection() {
                         {upcoming.length > 0 && (
                           <button
                             onClick={() => toggleEventsExpanded(v.id)}
-                            className="text-[10px] text-primary hover:underline ml-0.5"
+                            className="inline-flex min-h-10 items-center px-1.5 text-[10px] text-primary hover:underline md:min-h-0 md:px-0 ml-0.5"
                             aria-label={eventsExpanded ? `Hide events for ${v.name}` : `Show events for ${v.name}`}
                           >
                             {eventsExpanded ? "Hide events" : "Show events"}
@@ -453,7 +623,7 @@ export function VenueSection() {
                         aria-expanded={seatMapOpen}
                         aria-controls={seatMapPanelId}
                         aria-label={`${seatMapOpen ? "Hide" : "Show"} seat map for ${v.name}`}
-                        className="inline-flex items-center gap-1.5 rounded-md px-1 -mx-1 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-1 -mx-1 py-0.5 text-xs md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         <Armchair className="size-3.5" />
                         <span>Seat map</span>
@@ -464,11 +634,23 @@ export function VenueSection() {
                   </div>
                   {/* Actions */}
                   <div className="flex items-center gap-1 shrink-0">
+                    {/* Edit — built-in registry venues are read-only */}
+                    {!builtInConfig && (
+                      <button
+                        onClick={() => (editingId === v.id ? cancelEdit() : startEdit(v))}
+                        className="inline-flex size-10 items-center justify-center rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors md:size-8"
+                        title="Edit venue"
+                        aria-label={`Edit ${v.name}`}
+                        aria-expanded={editingId === v.id}
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                    )}
                     {/* Upload image button */}
                     <button
                       onClick={() => { setPendingUploadVenueId(v.id); fileInputRef.current?.click(); }}
                       disabled={uploadingFor === v.id}
-                      className="p-1.5 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors"
+                      className="inline-flex size-10 items-center justify-center rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors md:size-8"
                       title="Upload venue images"
                       aria-label={`Upload images for ${v.name}`}
                     >
@@ -485,7 +667,7 @@ export function VenueSection() {
                           next.has(v.id) ? next.delete(v.id) : next.add(v.id);
                           return next;
                         })}
-                        className="p-1.5 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors text-xs flex items-center gap-0.5"
+                        className="min-h-10 min-w-10 justify-center rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors text-xs flex items-center gap-0.5 md:min-h-8 md:min-w-8"
                         title="Toggle images"
                         aria-label={imagesExpanded ? `Hide images for ${v.name}` : `Show images for ${v.name}`}
                       >
@@ -497,7 +679,7 @@ export function VenueSection() {
                         guarded by a confirmation dialog since this directory is shared. */}
                     <button
                       onClick={() => setVenueToDelete(v)}
-                      className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                      className="inline-flex size-10 items-center justify-center opacity-100 md:size-8 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
                       title="Remove venue"
                       aria-label={`Remove ${v.name}`}
                     >
@@ -505,6 +687,79 @@ export function VenueSection() {
                     </button>
                   </div>
                 </div>
+
+                {/* Inline edit form */}
+                {editingId === v.id && editForm && (
+                  <div className="border-t border-border px-4 py-3 bg-muted/10 space-y-3" data-testid="venue-edit-form">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="sm:col-span-2">
+                        <label htmlFor={`edit-name-${v.id}`} className="text-xs text-muted-foreground block mb-1">Venue Name *</label>
+                        <Input id={`edit-name-${v.id}`} className="h-10 text-base md:h-8 md:text-sm" value={editForm.name} onChange={(e) => setEditForm((f) => f && { ...f, name: e.target.value })} />
+                      </div>
+                      <div>
+                        <label htmlFor={`edit-city-${v.id}`} className="text-xs text-muted-foreground block mb-1">City</label>
+                        <Input id={`edit-city-${v.id}`} className="h-10 text-base md:h-8 md:text-sm" value={editForm.city} onChange={(e) => setEditForm((f) => f && { ...f, city: e.target.value })} />
+                      </div>
+                      <div>
+                        <label htmlFor={`edit-country-${v.id}`} className="text-xs text-muted-foreground block mb-1">Country</label>
+                        <Input id={`edit-country-${v.id}`} className="h-10 text-base md:h-8 md:text-sm" value={editForm.country} onChange={(e) => setEditForm((f) => f && { ...f, country: e.target.value })} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label htmlFor={`edit-address-${v.id}`} className="text-xs text-muted-foreground block mb-1">Address</label>
+                        <Input id={`edit-address-${v.id}`} className="h-10 text-base md:h-8 md:text-sm" value={editForm.address} onChange={(e) => setEditForm((f) => f && { ...f, address: e.target.value })} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label htmlFor={`edit-tags-${v.id}`} className="text-xs text-muted-foreground block mb-1">Tags (comma-separated)</label>
+                        <Input id={`edit-tags-${v.id}`} className="h-10 text-base md:h-8 md:text-sm" value={editForm.tags} onChange={(e) => setEditForm((f) => f && { ...f, tags: e.target.value })} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label htmlFor={`edit-alias-${v.id}`} className="text-xs text-muted-foreground block mb-1">Aliases (other names events use for this venue)</label>
+                        {editForm.aliases.length > 0 && (
+                          <ul className="flex flex-wrap gap-1.5 mb-2">
+                            {editForm.aliases.map((a) => (
+                              <li key={a} className="inline-flex items-center gap-1 rounded-full bg-secondary pl-2.5 text-xs">
+                                <span className="break-all">{a}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditForm((f) => f && { ...f, aliases: f.aliases.filter((x) => x !== a) })}
+                                  aria-label={`Remove alias ${a}`}
+                                  className="inline-flex size-8 items-center justify-center rounded-full hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                  <X className="size-3" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="flex gap-2">
+                          <Input
+                            id={`edit-alias-${v.id}`}
+                            className="h-10 text-base md:h-8 md:text-sm"
+                            placeholder="Add an alias, press Enter"
+                            value={editForm.aliasInput}
+                            onChange={(e) => setEditForm((f) => f && { ...f, aliasInput: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                setEditForm((f) => f && withPendingAlias(f));
+                              }
+                            }}
+                          />
+                          <Button type="button" variant="outline" size="sm" className="h-10 md:h-8" disabled={!editForm.aliasInput.trim()} onClick={() => setEditForm((f) => f && withPendingAlias(f))}>
+                            Add alias
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex gap-2 justify-end">
+                      <Button variant="outline" size="sm" className="h-10 md:h-8" onClick={cancelEdit}>Cancel</Button>
+                      <Button size="sm" className="h-10 md:h-8" disabled={!editForm.name.trim() || savingEdit} onClick={handleSaveEdit}>
+                        {savingEdit ? <Loader2 className="size-4 animate-spin mr-1" /> : null}
+                        Save
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Event activity — collapsible, mirrors the image gallery's disclosure pattern */}
                 {eventsExpanded && upcoming.length > 0 && (
@@ -573,11 +828,13 @@ export function VenueSection() {
                           />
                           <button
                             onClick={() => handleImageDelete(v.id, url)}
-                            className="absolute top-1 right-1 size-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-100 md:opacity-0 md:group-hover/img:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-destructive"
+                            className="group/x absolute top-0 right-0 flex size-10 items-center justify-center opacity-100 md:top-1 md:right-1 md:size-5 md:opacity-0 md:group-hover/img:opacity-100 focus-visible:opacity-100 transition-opacity"
                             title="Remove image"
                             aria-label={`Remove image ${i + 1} of ${v.name}`}
                           >
-                            <X className="size-3" />
+                            <span className="flex size-5 items-center justify-center rounded-full bg-black/60 text-white group-hover/x:bg-destructive">
+                              <X className="size-3" />
+                            </span>
                           </button>
                         </div>
                       ))}

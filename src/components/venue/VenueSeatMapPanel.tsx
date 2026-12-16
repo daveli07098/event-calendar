@@ -533,7 +533,7 @@ export function VenueSeatMapPanel({ venue, entry, builtInConfig, events, eventsU
             value={testSeat}
             onChange={(e) => setTestSeat(e.target.value)}
             placeholder="Type any seat line, e.g. Level 2 Block 225 Row J Seat 78"
-            className="h-8 text-sm"
+            className="h-10 text-base md:h-8 md:text-sm"
             autoComplete="off"
           />
           {testSeat && (
@@ -763,7 +763,7 @@ export function VenueSeatMapPanel({ venue, entry, builtInConfig, events, eventsU
                   onChange={(e) => setLinkText(e.target.value)}
                   placeholder="…or paste a link: https://…/seating-plan.png"
                   aria-label={`Seating plan link for ${venue.name}`}
-                  className="h-7 text-xs"
+                  className="h-10 text-base md:h-7 md:text-xs"
                   disabled={uploading}
                 />
                 <Button type="submit" size="sm" variant="outline" className="gap-1.5 shrink-0" disabled={uploading || !linkText.trim()}>
@@ -783,7 +783,7 @@ export function VenueSeatMapPanel({ venue, entry, builtInConfig, events, eventsU
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Optional notes, e.g. stage at the north end; floor blocks A–D"
-                className="min-h-14 text-xs md:text-xs"
+                className="min-h-14 text-base md:text-xs"
                 maxLength={1000}
                 disabled={drafting}
               />

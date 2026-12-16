@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { EVENT_CATEGORIES, CATEGORY_LABELS, type EventCategory } from "@/types";
 import { useAbortableRequest } from "@/lib/use-abortable-request";
 import { matchVenueConfig } from "@/lib/venue-seatmap";
+import { useVenueSeatMaps } from "@/lib/venue-seatmap/use-venue-seatmaps";
 import { EXPLORER_CALENDAR_NAME, calendarDisplayName, isExplorerCalendarName } from "@/lib/calendar-names";
 
 // Only the active mode's code is fetched; the others stay out of the /tickets bundle.
@@ -129,8 +130,10 @@ function dateRange(date: string | null, endDate: string | null): string {
  * matchVenueConfig). Renders nothing when there's no match — a venue we don't recognise is
  * not worth calling out, per the seat-map lib's "no config → no noise" design.
  */
-function VenueSeatMapHint({ venueText, onViewSeatMap }: { venueText: string | null; onViewSeatMap: () => void }) {
-  const config = matchVenueConfig(venueText);
+export function VenueSeatMapHint({ venueText, onViewSeatMap }: { venueText: string | null; onViewSeatMap: () => void }) {
+  // Approved DB seat maps (AsiaWorld-Expo, Coliseum…) as well as the built-in registry, same as EventModal.
+  const { approvedConfigs } = useVenueSeatMaps();
+  const config = matchVenueConfig(venueText, approvedConfigs);
   if (!config) return null;
   return (
     <button
