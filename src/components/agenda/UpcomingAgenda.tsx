@@ -119,6 +119,16 @@ function SaleCard({
   );
 }
 
+function ClashLine({ e }: { e: AgendaEvent }) {
+  if (!e.clashWith?.length) return null;
+  const text = `Clashes with ${e.clashWith.join(", ")}`;
+  return (
+    <div data-testid="clash-line" title={text} className="truncate text-xs text-amber-600 dark:text-amber-400">
+      ⚠️ {text}
+    </div>
+  );
+}
+
 function EventCard({
   e, now, timeZone, size, onClick,
 }: {
@@ -145,6 +155,7 @@ function EventCard({
             {e.title}
           </div>
           {e.location && <div className="truncate text-xs text-muted-foreground">📍 {e.location}</div>}
+          <ClashLine e={e} />
         </div>
         {chip && (
           <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
@@ -170,6 +181,9 @@ function CompactRow({
       <span aria-hidden className="h-4 w-1 shrink-0 rounded-full" style={{ backgroundColor: e.color }} />
       <span className="w-12 shrink-0 text-xs text-muted-foreground">{e.allDay || run ? "All day" : clock(e.start, timeZone)}</span>
       <span className="min-w-0 truncate">{emoji && `${emoji} `}{e.title}</span>
+      {e.clashWith?.length ? (
+        <span title={`Clashes with ${e.clashWith.join(", ")}`} aria-label={`Clashes with ${e.clashWith.join(", ")}`}>⚠️</span>
+      ) : null}
       {/* Multi-day run: its dates don't fit the time column, so they trail the title */}
       {run && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{run}</span>}
     </button>

@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { UpcomingAgenda } from "@/components/agenda/UpcomingAgenda";
 import { AGENDA_DAYS, addDaysToKey, dayKey, eventDaySpan, formatDayKeyShort, isLongSpan, type AgendaEvent } from "@/lib/agenda";
 import { SALE_TICKET_CALENDAR_NAME, isExplorerCalendarName } from "@/lib/calendar-names";
+import { findClashes, type ClashEvent } from "@/lib/clash";
 import { isSaleEvent, matchesQuickFilter, type QuickFilterState } from "@/components/calendar/QuickFilterBar";
 
 /** "upcoming" is our own agenda (outside FullCalendar); the rest are FC view names. */
@@ -77,6 +78,8 @@ const DEFAULT_COLOR = "#4285f4";
 /** "🔔 Event Reminder" colour — matches the sidebar's virtual row swatch. */
 const REMINDER_COLOR = "#f59e0b";
 const REMINDER_PREFIX = "🔔 ";
+/** Clash warning marker (A5) — prefixed to grid titles; Upcoming rows show the full line. */
+const CLASH_PREFIX = "⚠️ ";
 const NO_IDS: ReadonlySet<string> = new Set();
 /** Skip a tab-visible agenda refetch when the last one started this recently. */
 const VISIBLE_REFETCH_MIN_MS = 60_000;
@@ -511,13 +514,38 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
   }, [visitedPeriodIds, reminderIds, visibleCalendarIds, calendarById, quickFilter, locationFilter]);
 
   const filteredEvents = useMemo(() => events.filter(passesFilters), [events, passesFilters]);
+  // Clash warnings over the user's committed plans (bookmarks + personal
+  // calendars). Runs on everything loaded — not the filtered lists — so hiding
+  // a calendar or filtering doesn't make a real clash disappear.
+  const clashes = useMemo(() => {
+    const all: ClashEvent[] = [];
+    for (const e of events) {
+      all.push({
+        id: e.id, title: e.title, start: e.startTime, end: e.endTime, allDay: e.allDay,
+        location: e.location, calendarName: e.calendar?.name ?? calendarById.get(e.calendarId)?.name,
+        sourceEventId: e.sourceEventId,
+      });
+    }
+    for (const e of agendaEvents) {
+      all.push({
+        id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay,
+        location: e.location, calendarName: e.calendarName,
+      });
+    }
+    return findClashes(all, { timeZone, bookmarkedIds });
+  }, [events, agendaEvents, calendarById, timeZone, bookmarkedIds]);
+
   // Upcoming has no bookmark field (AgendaEvent), so reminders get the 🔔 in their title.
   const filteredAgendaEvents = useMemo(
     () =>
       agendaEvents
         .filter(passesFilters)
-        .map((e) => (reminderIds.has(e.id) ? { ...e, title: REMINDER_PREFIX + e.title } : e)),
-    [agendaEvents, passesFilters, reminderIds],
+        .map((e) => {
+          const clash = clashes.get(e.id);
+          const withClash = clash ? { ...e, clashWith: clash.map((c) => c.otherTitle) } : e;
+          return reminderIds.has(e.id) ? { ...withClash, title: REMINDER_PREFIX + e.title } : withClash;
+        }),
+    [agendaEvents, passesFilters, reminderIds, clashes],
   );
 
   // The server-rendered agenda (loadAgendaEvents) skips the user's hidden
@@ -593,9 +621,11 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
     // Event Reminder: amber border here, 🔔 prefix in renderEventContent
     const isReminder = reminderIds.has(event.id);
 
+    const clash = clashes.get(event.id);
+
     const base = {
       id: event.id,
-      title: event.title,
+      title: clash ? CLASH_PREFIX + event.title : event.title,
       backgroundColor: color,
       borderColor: isReminder ? REMINDER_COLOR : color,
     };
@@ -639,7 +669,7 @@ export function CalendarView({ initialEvents, initialAgendaEvents, initialNow, c
         lastDay: span.lastDay,
       },
     };
-  }), [gridActive, filteredEvents, eventDisplayData, isListView, listRangeStart, reminderIds]);
+  }), [gridActive, filteredEvents, eventDisplayData, isListView, listRangeStart, reminderIds, clashes]);
 
   const handleDateSelect = useCallback((selectInfo: DateSelectArg) => {
     // Single all-day click in month view — let dateClick / day panel handle it

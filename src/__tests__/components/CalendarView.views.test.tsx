@@ -17,10 +17,14 @@ vi.mock("@fullcalendar/react", () => {
   return { default: FakeFullCalendar };
 });
 vi.mock("@/components/agenda/UpcomingAgenda", () => ({
-  UpcomingAgenda: ({ events }: { events: { title: string }[] }) =>
+  UpcomingAgenda: ({ events }: { events: { title: string; clashWith?: string[] }[] }) =>
     React.createElement(
       "div",
-      { "data-testid": "agenda-mock", "data-titles": events.map((e) => e.title).join("|") },
+      {
+        "data-testid": "agenda-mock",
+        "data-titles": events.map((e) => e.title).join("|"),
+        "data-clash": events.map((e) => (e.clashWith ?? []).join(",")).join("|"),
+      },
       String(events.length),
     ),
 }));
@@ -173,6 +177,50 @@ describe("CalendarView — Upcoming default and view persistence", () => {
     });
     expect(screen.getByTestId("agenda-mock")).toHaveTextContent("2");
     expect(screen.getByTestId("agenda-mock").getAttribute("data-titles")).toBe("🔔 Concert|Concert");
+    vi.unstubAllGlobals();
+  });
+
+  it("clash warnings: overlapping personal agenda events carry clashWith titles", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => [] }));
+    const agenda = [
+      { ...agendaEvent, id: "a1", title: "Concert" },
+      { ...agendaEvent, id: "a2", title: "Dinner", start: "2026-10-27T13:00:00.000Z", end: "2026-10-27T15:00:00.000Z" },
+      { ...agendaEvent, id: "a3", title: "Later", start: "2026-10-27T20:00:00.000Z", end: "2026-10-27T21:00:00.000Z" },
+    ];
+    await act(async () => {
+      render(<CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={calendars} />);
+    });
+    expect(screen.getByTestId("agenda-mock").getAttribute("data-clash")).toBe("Dinner|Concert|");
+    vi.unstubAllGlobals();
+  });
+
+  it("clash warnings: ticket-sale agenda events never clash", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => [] }));
+    const agenda = [
+      { ...agendaEvent, id: "a1", title: "Concert" },
+      { ...agendaEvent, id: "s1", title: "Sale", calendarName: "sale-ticket", isSale: true },
+    ];
+    await act(async () => {
+      render(<CalendarView initialEvents={[]} initialAgendaEvents={agenda} calendars={calendars} />);
+    });
+    expect(screen.getByTestId("agenda-mock").getAttribute("data-clash")).toBe("|");
+    vi.unstubAllGlobals();
+  });
+
+  it("clash warnings: grid event titles get the ⚠️ prefix", async () => {
+    localStorage.setItem("calendar.view", "dayGridMonth");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => [] }));
+    const events = [
+      ev("g1", "2026-10-27T12:00:00.000Z", "2026-10-27T14:00:00.000Z"),
+      ev("g2", "2026-10-27T13:00:00.000Z", "2026-10-27T15:00:00.000Z"),
+      ev("g3", "2026-10-28T13:00:00.000Z", "2026-10-28T15:00:00.000Z"),
+    ];
+    await act(async () => {
+      render(<CalendarView initialEvents={events} initialAgendaEvents={[]} calendars={calendars} />);
+    });
+    await gridMounted();
+    const fc = latestFCProps?.events as { id: string; title: string }[];
+    expect(fc.map((e) => e.title)).toEqual(["⚠️ g1", "⚠️ g2", "g3"]);
     vi.unstubAllGlobals();
   });
 
