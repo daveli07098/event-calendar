@@ -29,6 +29,8 @@ import { parseJsonLoose } from "@/lib/ai/client";
 import { hasOpenCode, openCodeChat } from "@/lib/ai/opencode";
 import { detectTimezoneFromUrl } from "@/lib/source-timezone";
 import { normalizeTicketPlatform, normalizeTicketPlatforms } from "@/lib/ticket-platforms";
+import { buildSlotLabel } from "@/lib/ticket-slots";
+import { disambiguateSaleLabels, REMIX_TICKETING_TYPE_LABELS } from "@/lib/sale-windows";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -205,18 +207,7 @@ interface MetaFallback {
 // ---------------------------------------------------------------------------
 // Multi-slot grouping: consecutive same-time nights → date range
 // ---------------------------------------------------------------------------
-function buildSlotLabel(date: string, endDate: string | null, time: string | null, endTime: string | null = null): string {
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const fmt = (d: string) => {
-    const parts = d.split("-");
-    const m = parseInt(parts[1] ?? "1", 10);
-    const day = parseInt(parts[2] ?? "1", 10);
-    return `${months[m - 1]} ${day}`;
-  };
-  const datePart = endDate ? `${fmt(date)}–${fmt(endDate)}` : fmt(date);
-  if (!time) return datePart;
-  return endTime ? `${datePart} · ${time}–${endTime}` : `${datePart} · ${time}`;
-}
+// buildSlotLabel lives in @/lib/ticket-slots — the diff route relabels split runs with it.
 
 /** Build a short human-readable label for a venue run, e.g. "有楽町マルイ: Mar 14–Mar 29" */
 function buildVenueRunLabel(venue: string, date: string, endDate: string): string {
@@ -448,13 +439,8 @@ interface RemixEvent {
   concertEvents: Array<{ startDate: string; dateObj: Date; raw: Record<string, unknown> }>;
 }
 
-/** Human label for a Timable ticketing[] entry's ticketingType, as shown on the page badges. */
-const REMIX_TICKETING_TYPE_LABELS: Record<string, string> = {
-  preOrder: "預訂",
-  public: "公開發售",
-  presale: "優先發售",
-  priority: "優先發售",
-};
+// Human label per Timable ticketing[].ticketingType lives in @/lib/sale-windows
+// (REMIX_TICKETING_TYPE_LABELS) — the diff strips it again to match older labels.
 
 function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | null {
   const m = html.match(/window\.__remixContext\s*=\s*(\{[\s\S]*?\});\s*<\/script>/);
@@ -642,6 +628,10 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
     if (names.size) ticketPlatforms = [...names];
   }
   saleWindows.sort((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`));
+  // Each ticketing[] row is its own sale (Cityline Sep 24 / Sep 25 / Sep 29 open
+  // separate public sales) — give repeated labels their date so the later
+  // same-label merge never fuses them into one fake multi-day window.
+  const distinctWindows = disambiguateSaleLabels(saleWindows);
 
   const first = concertEvents[0]!;
   const last = concertEvents[concertEvents.length - 1]!;
@@ -663,7 +653,7 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
     endDate: ed && d0 && ed > d0 ? ed : null,
     endTime: et ? et.slice(0, 5) : null,
     ticketPlatforms,
-    saleWindows: saleWindows.length > 0 ? saleWindows : null,
+    saleWindows: distinctWindows.length > 0 ? distinctWindows : null,
     concertEvents,
   };
 }

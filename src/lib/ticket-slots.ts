@@ -72,3 +72,17 @@ export function matchSlotForRange<T extends Pick<TicketSlot, "date" | "endDate">
   }
   return best;
 }
+
+/** Short human label for a slot, e.g. "Jan 8 · 20:00–23:00" or "Jan 9–Jan 10 · 18:00–21:00". */
+export function buildSlotLabel(date: string, endDate: string | null, time: string | null, endTime: string | null = null): string {
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const fmt = (d: string) => {
+    const parts = d.split("-");
+    const m = parseInt(parts[1] ?? "1", 10);
+    const day = parseInt(parts[2] ?? "1", 10);
+    return `${months[m - 1]} ${day}`;
+  };
+  const datePart = endDate ? `${fmt(date)}–${fmt(endDate)}` : fmt(date);
+  if (!time) return datePart;
+  return endTime ? `${datePart} · ${time}–${endTime}` : `${datePart} · ${time}`;
+}

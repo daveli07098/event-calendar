@@ -3,7 +3,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { detectTimezoneFromUrl } from "@/lib/source-timezone";
 import { normalizeTicketPlatforms } from "@/lib/ticket-platforms";
-import { matchSlotForRange, utcToLocal as utcToLocalShared, type TicketSlot } from "@/lib/ticket-slots";
+import { buildSlotLabel, matchSlotForRange, utcToLocal as utcToLocalShared, type TicketSlot } from "@/lib/ticket-slots";
+import { matchStoredSaleWindows, saleWindowEnded, type StoredSaleWindow } from "@/lib/sale-windows";
 
 // ---------------------------------------------------------------------------
 // Types (mirrored from scrape route — keep in sync)
@@ -21,7 +22,7 @@ interface ScrapedTicket {
   ticketPlatforms: string[] | null;
   saleDate: string | null;
   saleFirstDate: string | null;
-  saleDates: Array<{ date: string; time: string | null; label: string }> | null;
+  saleDates: Array<{ date: string; time: string | null; label: string; endDate?: string | null; endTime?: string | null }> | null;
   sourceUrl: string;
   category?: string | null;
   sourceTimezone?: string | null; // ±HH:MM offset from scrape route (e.g. "+09:00" for JST)
@@ -165,7 +166,16 @@ function computeMissingSlots(slots: TicketSlot[], covered: Set<string>): TicketS
     let prev: string | null = null;
     const flush = () => {
       if (!runStart || !prev) return;
-      missing.push({ ...slot, date: runStart, endDate: prev === runStart ? null : prev });
+      const endDate = prev === runStart ? null : prev;
+      // A split run gets a label for the nights actually missing (Jan 10 alone,
+      // not the whole "Jan 9–Jan 10" slot it came from).
+      const whole = runStart === slotDate && (endDate ?? runStart) === (normDate(slot.endDate) ?? slotDate);
+      missing.push({
+        ...slot,
+        date: runStart,
+        endDate,
+        label: whole ? slot.label : buildSlotLabel(runStart, endDate, slot.time, slot.endTime),
+      });
     };
     for (const d of nights) {
       if (prev && Date.parse(`${d}T00:00:00Z`) - Date.parse(`${prev}T00:00:00Z`) === DAY_MS) {
@@ -364,10 +374,25 @@ export async function POST(req: NextRequest) {
   // If we have a full saleDates[] array, compare each window individually.
   // Otherwise fall back to scalar saleDate / saleFirstDate comparison.
   if (ticket.saleDates?.length) {
+    // Pair windows with stored sale events: exact label first, then — for labels
+    // from older scrapes (unsuffixed / raw ticketingType, or one merged range) —
+    // same vendor + same/overlapping date, so a rescan never duplicates them.
+    const storedWindows: StoredSaleWindow[] = allSaleEvents.map((se) => {
+      const startDate = utcToLocal(se.startTime, tzOffsetMinutes, sourceTimezone).date;
+      const endDate = se.endTime ? utcToLocal(se.endTime, tzOffsetMinutes, sourceTimezone).date : startDate;
+      return { id: se.id, label: extractLabelFromTitle(se.title) ?? se.title, startDate, endDate };
+    });
+    const matches = matchStoredSaleWindows(ticket.saleDates, storedWindows);
+    const now = new Date();
     for (const window of ticket.saleDates) {
-      const matchedEvent = allSaleEvents.find((se) => extractLabelFromTitle(se.title) === window.label);
-      const storedWindowDate = matchedEvent ? utcToLocal(matchedEvent.startTime, tzOffsetMinutes, sourceTimezone).date : null;
+      const matched = matches.get(window.label);
+      // The update route looks sale events up by the CURRENT label.
+      if (matched) saleEventIds[window.label] = matched.id;
+      const storedWindowDate = matched?.startDate ?? null;
       const newWindowDate = normDate(window.date);
+
+      // A window that already closed is no reminder worth creating.
+      if (!matched && saleWindowEnded(window, sourceTimezone, tzOffsetMinutes, now)) continue;
 
       if (newWindowDate && storedWindowDate !== newWindowDate) {
         const display = window.time ? `${window.date} ${window.time}` : window.date;

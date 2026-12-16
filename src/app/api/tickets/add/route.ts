@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { calendarIsWritable } from "@/lib/event-access";
 import { enrichLocationWithCountry } from "@/lib/detect-country";
+import { saleWindowEnded } from "@/lib/sale-windows";
 import { EXPLORER_CALENDAR_NAMES, SALE_TICKET_CALENDAR_NAME } from "@/lib/calendar-names";
 
 // New Explorer calendars get the current name ("event-explorer", listed first);
@@ -253,6 +254,9 @@ export async function POST(req: NextRequest) {
     const saleIsCollaborative = saleResolved?.isCollaborative ?? false;
 
     for (const window of saleWindows) {
+      // A sale that already closed (e.g. presales of a show announced months ago)
+      // would only add a dead reminder — the main event's description still lists it.
+      if (saleWindowEnded(window, tz, tzOffsetMinutes)) continue;
       // Ranged windows (application open → close) span the whole period on the
       // calendar. A window without an explicit close is the on-sale DAY — cover
       // it as a 1-day reminder (open → 23:59) rather than an arbitrary 2h block.

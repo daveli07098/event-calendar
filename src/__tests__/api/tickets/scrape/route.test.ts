@@ -634,3 +634,64 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script
     expect(json.slots).toEqual([]);
   });
 });
+
+describe("POST /api/tickets/scrape — BABYMONSTER sale windows", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+    mockAiResult.mockReturnValue({ title: "From AI", category: "concert", description: "A show." });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("unexpected network call in test"))));
+    prismaMock.calendar.findMany.mockResolvedValue([]);
+    prismaMock.calendarMember.findMany.mockResolvedValue([]);
+    prismaMock.event.findMany.mockResolvedValue([]);
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GITHUB_TOKEN", "");
+    vi.stubEnv("GROQ_API_KEY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  // Real ticketing[] rows from the saved page (ids/descriptions trimmed).
+  const LN = "https://www.livenation.hk/en/event/2026-27-babymonster-world-tour-%ec%b6%a4-choom-in-hong-kong-hong-kong-tickets-edp1696758";
+  const CL = "https://www.cityline.com/Events.html";
+  const row = (start: string, end: string, type: string, website: string, name: string) =>
+    ({ startDatetime: start, endDatetime: end, ticketingType: type, website, location: { name } });
+  const page = () => {
+    const ctx = { state: { loaderData: { event: {
+      __typename: "Event",
+      name: 'BABYMONSTER "CHOOM" 世界巡迴演唱會 2027 香港站',
+      sections: [
+        { location: { name: "亞洲國際博覽館 ARENA" }, startDatetime: "2027-01-08T12:00:00.000Z", endDatetime: "2027-01-08T15:00:00.000Z" },
+        { location: { name: "亞洲國際博覽館 ARENA" }, startDatetime: "2027-01-09T10:00:00.000Z", endDatetime: "2027-01-09T13:00:00.000Z", repeat: true, toThisDay: "2027-01-10T15:59:59.999Z", recurrence: { type: "daily" } },
+      ],
+      ticketing: [
+        row("2026-09-22T03:00:00.000Z", "2026-09-22T15:59:00.000Z", "memberOrder", LN, "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票"),
+        row("2026-09-23T03:00:00.000Z", "2026-09-23T15:59:00.000Z", "creditCard", LN, "滙豐Mastercard 優先訂票 HSBC Mastercard"),
+        row("2026-09-23T03:00:00.000Z", "2026-09-23T15:59:00.000Z", "preOrder", LN, "Trip.com 搶先訂票 Trip.com Presale"),
+        row("2026-09-24T03:00:00.000Z", "2026-09-24T15:59:00.000Z", "memberOrder", LN, "Live Nation 會員優先訂票 Live Nation Members Presale"),
+        row("2026-09-25T03:00:00.000Z", "2027-01-09T10:01:00.000Z", "public", CL, "購票通 Cityline"),
+        row("2026-09-24T03:00:00.000Z", "2027-01-09T10:01:00.000Z", "public", CL, "購票通 Cityline"),
+        row("2026-09-29T04:00:00.000Z", "2027-01-08T12:01:00.000Z", "public", CL, "購票通 Cityline"),
+      ],
+    } } } };
+    return `<!DOCTYPE html><html><head><title>BABYMONSTER</title></head><body><script>window.__remixContext = ${JSON.stringify(ctx)};</script></body></html>`;
+  };
+
+  it("keeps the three Cityline public sales as three dated windows, never one Sep 24 → Sep 29 range", async () => {
+    mockHtml.mockReturnValue(page());
+    const json = await (await POST(makeReq({ url: "https://timable.com/hk/zh/event/6a015d84b4b2e9056dd5dcc3/BABYMONSTER" }))).json();
+
+    expect(json.saleDates).toEqual([
+      { date: "2026-09-22", time: "11:00", endDate: null, endTime: null, label: "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票 會員優先發售" },
+      { date: "2026-09-23", time: "11:00", endDate: null, endTime: null, label: "滙豐Mastercard 優先訂票 HSBC Mastercard 信用卡優先發售" },
+      { date: "2026-09-23", time: "11:00", endDate: null, endTime: null, label: "Trip.com 搶先訂票 Trip.com Presale 預訂" },
+      { date: "2026-09-24", time: "11:00", endDate: null, endTime: null, label: "Live Nation 會員優先訂票 Live Nation Members Presale 會員優先發售" },
+      { date: "2026-09-24", time: "11:00", endDate: null, endTime: null, label: "購票通 Cityline 公開發售 2026-09-24" },
+      { date: "2026-09-25", time: "11:00", endDate: null, endTime: null, label: "購票通 Cityline 公開發售 2026-09-25" },
+      { date: "2026-09-29", time: "12:00", endDate: null, endTime: null, label: "購票通 Cityline 公開發售 2026-09-29" },
+    ]);
+  });
+});

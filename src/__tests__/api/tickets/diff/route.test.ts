@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import {
   prismaMock,
@@ -179,7 +179,8 @@ describe("POST /api/tickets/diff — missing performance slots", () => {
     expect(json.hasExisting).toBe(true);
     expect(json.eventCalendarId).toBe("cal-1");
     expect(json.missingSlots).toEqual([
-      { date: "2026-12-25", endDate: "2026-12-27", time: "18:00", endTime: "21:00", label: "Dec 24–27" },
+      // Relabelled for the nights actually missing, not the slot it was split from.
+      { date: "2026-12-25", endDate: "2026-12-27", time: "18:00", endTime: "21:00", label: "Dec 25–Dec 27 · 18:00–21:00" },
     ]);
   });
 
@@ -319,5 +320,91 @@ describe("POST /api/tickets/diff — multi-slot page with an added night (BABYMO
       oldValue: "2027-01-05",
       newValue: "2027-01-08",
     });
+  });
+});
+
+// BABYMONSTER sale windows: the Sep 2026 presales are all over by the rescan, and
+// older scrapes stored labels without the date suffix / with raw ticketingType.
+describe("POST /api/tickets/diff — BABYMONSTER sale windows", () => {
+  const BM_URL = "https://timable.com/hk/zh/event/6a015d84b4b2e9056dd5dcc3/BABYMONSTER";
+  const CL = "購票通 Cityline 公開發售";
+  const windows = [
+    { date: "2026-09-22", time: "11:00", endDate: null, endTime: null, label: "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票 會員優先發售" },
+    { date: "2026-09-24", time: "11:00", endDate: null, endTime: null, label: `${CL} 2026-09-24` },
+    { date: "2026-09-25", time: "11:00", endDate: null, endTime: null, label: `${CL} 2026-09-25` },
+    { date: "2026-09-29", time: "12:00", endDate: null, endTime: null, label: `${CL} 2026-09-29` },
+  ];
+  const ticket = {
+    ...baseTicket,
+    sourceUrl: BM_URL,
+    date: "2027-01-09",
+    time: "18:00",
+    sourceTimezone: "+08:00" as string | null,
+    saleDates: windows,
+  };
+
+  const perf = {
+    ...mockEvent({
+      id: "evt-run",
+      calendarId: "cal-1",
+      startTime: new Date("2027-01-09T10:00:00.000Z"),
+      endTime: new Date("2027-01-10T13:00:00.000Z"),
+      description: `x\n\nTicket URL: ${BM_URL}`,
+    }),
+    calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
+  };
+  const saleEvent = (id: string, label: string, start: string, end: string) => ({
+    ...mockEvent({
+      id,
+      calendarId: "cal-sale",
+      title: `⭐ ${label}: BABYMONSTER`,
+      startTime: new Date(start),
+      endTime: new Date(end),
+      description: `Ticket URL: ${BM_URL}`,
+    }),
+    calendar: mockCalendar({ id: "cal-sale", name: "sale-ticket" }),
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T04:00:00.000Z"));
+    prismaMock.calendar.findMany.mockResolvedValue([mockCalendar({ id: "cal-1", name: "event-explorer" })]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("does not propose sale windows that already ended as (new)", async () => {
+    prismaMock.event.findMany.mockResolvedValue([perf]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket, tzOffsetMinutes: -480 }))).json();
+    expect(json.changes.filter((c: { field: string }) => c.field.startsWith("saleWin::"))).toEqual([]);
+  });
+
+  it("still proposes a window that hasn't ended yet", async () => {
+    prismaMock.event.findMany.mockResolvedValue([perf]);
+    const future = { ...ticket, saleDates: [...windows, { date: "2026-12-20", time: "10:00", endDate: null, endTime: null, label: "Extra show presale" }] };
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: future, tzOffsetMinutes: -480 }))).json();
+    expect(json.changes.map((c: { label: string }) => c.label)).toContain("Extra show presale (new)");
+  });
+
+  it("matches events stored under old labels (raw ticketingType, merged Cityline range) — no duplicates", async () => {
+    prismaMock.event.findMany.mockResolvedValue([
+      perf,
+      saleEvent("old-monstiez", "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票 memberOrder", "2026-09-22T03:00:00.000Z", "2026-09-22T15:59:00.000Z"),
+      saleEvent("old-cityline", CL, "2026-09-24T03:00:00.000Z", "2026-09-29T04:00:00.000Z"),
+    ]);
+    // Even with "now" before the sales, matched windows must not read as new.
+    vi.setSystemTime(new Date("2026-09-01T00:00:00.000Z"));
+    const json = await (await POST(makeReq({ url: BM_URL, ticket, tzOffsetMinutes: -480 }))).json();
+
+    expect(json.saleEventIds["MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票 會員優先發售"]).toBe("old-monstiez");
+    expect(json.saleEventIds[`${CL} 2026-09-24`]).toBe("old-cityline");
+    const saleChanges = json.changes.filter((c: { field: string }) => c.field.startsWith("saleWin::"));
+    // Sep 22 / Sep 24 match their stored events on the same date → no change; the
+    // separate Sep 25 / Sep 29 sales are genuinely new.
+    expect(saleChanges.map((c: { label: string }) => c.label)).toEqual([`${CL} 2026-09-25 (new)`, `${CL} 2026-09-29 (new)`]);
   });
 });
