@@ -22,6 +22,11 @@ import type { CalendarType } from "@/types";
 import type { DiscountScanResult, DiscountScanErrorReason } from "@/lib/discounts/types";
 import { PAGE_MESSAGE_TYPE, READY_MESSAGE_TYPE } from "@/lib/discounts/bookmarklet";
 import { BookmarkletInstall } from "@/components/tickets/BookmarkletInstall";
+import { detectBlockReason } from "@/lib/discounts/blocked";
+import { extractTextFromHtml } from "@/lib/ai/html";
+import { DISCOUNT_KEYWORDS } from "@/lib/discounts/links";
+import { extractEmbeddedPromoLines, formatEmbeddedPromoBlock } from "@/lib/discounts/embedded";
+import { getFallbackSources, type FallbackSource } from "@/lib/discounts/fallback-sources";
 
 const AUDIENCE_LABEL: Record<string, string> = {
   all: "Everyone",
@@ -205,6 +210,36 @@ function domainOf(url: string): string {
 }
 
 /**
+ * Why a page the bookmarklet handed over isn't actually scannable, computed
+ * once when the message is accepted (not on every render — this can run
+ * against up to 400KB of HTML). Mirrors the server's own checks so a page
+ * that would be rejected by /api/discounts/scan is flagged before the user
+ * ever spends a click on it:
+ *   - "blocked": the SAME bot-wall/challenge-page detection the server runs
+ *     on a fetched page (src/lib/discounts/blocked.ts) — a real browser gets
+ *     shown the exact same Akamai/Cloudflare/captcha interstitial a server
+ *     fetch would, so this applies unchanged to a bookmarklet-captured page.
+ *   - "thin": the same <100-char floor the server's paste path applies
+ *     (see route.ts's pasted-content handling) — a page whose JS hadn't
+ *     finished rendering when "Scan with Event Calendar" was clicked.
+ *   - null: looks like real, scannable page content.
+ */
+function classifyReceivedPage(url: string, html: string): "blocked" | "thin" | null {
+  // status=200 always: this is a live browser's DOM, not a fetch response —
+  // there's no HTTP status to inspect, only the body itself. `finalUrl` ===
+  // `requestedUrl` for the same reason, so this can only ever return
+  // "bot_protected" here, never "corporate_redirect".
+  if (detectBlockReason(200, html, url, url)) return "blocked";
+
+  let pageText = extractTextFromHtml(html, DISCOUNT_KEYWORDS);
+  const embeddedLines = extractEmbeddedPromoLines(html);
+  if (embeddedLines.length > 0) pageText += formatEmbeddedPromoBlock(embeddedLines);
+  if (pageText.length < 100) return "thin";
+
+  return null;
+}
+
+/**
  * Short muted path hint ("/hk/w/sale-3yaep") for a source row. `domainOf()`
  * alone renders two sources on the same host identically (e.g. a custom
  * "https://www.nike.com/" root alongside the "nike.com/hk/w/sale-3yaep"
@@ -268,7 +303,14 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
   // bookmarklet.ts + the receiver effect below) — shown as a confirmation
   // strip instead of auto-scanning, so a spoofed/unwanted message can never
   // trigger a scan (and spend AI quota) without the user clicking through.
-  const [received, setReceived] = useState<{ url: string; title: string; html: string } | null>(null);
+  const [received, setReceived] = useState<{
+    url: string;
+    title: string;
+    html: string;
+    // Set once, at accept time (see classifyReceivedPage) — null when the
+    // page looks scannable.
+    problem: "blocked" | "thin" | null;
+  } | null>(null);
   // Guards the message listener so only the first valid ec-discount-page
   // message this mount receives is ever accepted — a second one (e.g. a
   // stale/duplicate post) is ignored rather than clobbering the strip.
@@ -483,7 +525,12 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
 
       receivedAcceptedRef.current = true;
       window.removeEventListener("message", onMessage);
-      setReceived({ url: data.url, title: typeof data.title === "string" ? data.title : "", html: data.html });
+      setReceived({
+        url: data.url,
+        title: typeof data.title === "string" ? data.title : "",
+        html: data.html,
+        problem: classifyReceivedPage(data.url, data.html),
+      });
       try {
         const u = new URL(window.location.href);
         u.searchParams.delete("receive");
@@ -502,6 +549,26 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
   // slash, query string, or path.
   const receivedMatch = received ? (sources.find((s) => domainOf(s) === receivedDomain) ?? null) : null;
   const receivedSizeKB = received ? Math.max(1, Math.round(received.html.length / 1024)) : 0;
+  // First configured fallback source for the received page's host, if any —
+  // used only for the warning strip's "Check via <label>" copy/button; the
+  // actual fallback lookup+scan happens server-side (see checkReceivedFallback).
+  const receivedFallback: FallbackSource | null =
+    received && received.problem ? (getFallbackSources(new URL(received.url).hostname)[0] ?? null) : null;
+  // Warning-strip copy for a block/thin-content received page — null when
+  // the page looks scannable (the normal confirm strip renders instead).
+  const receivedWarningMessage =
+    received && received.problem
+      ? (() => {
+          const lead =
+            received.problem === "blocked"
+              ? `${receivedDomain} showed a block page instead of the shop (Access Denied), so there's nothing to scan.`
+              : `${receivedDomain}'s page hadn't finished loading when it was sent, so there's not enough text to scan.`;
+          const retry = "Try again after the page fully loads";
+          return receivedFallback
+            ? `${lead} ${retry}, or use Check to get deals from ${receivedFallback.label} instead.`
+            : `${lead} ${retry}.`;
+        })()
+      : null;
 
   // localStorage is now only an offline mirror of the account-backed list —
   // does not touch React state itself, so callers control the optimistic
@@ -709,6 +776,29 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
     await scanSource(normalized, page.html);
   };
 
+  // "Check via <label>" action on the warning strip (received page is a
+  // block/thin-content page — see classifyReceivedPage — so the captured
+  // HTML itself is useless): runs an ordinary URL-only scan of the received
+  // page's URL, deliberately WITHOUT pageContent, so the server does its own
+  // fetch+block-detection and falls back to the configured fallback source
+  // on its own (see fallback-sources.ts / route.ts's scanFallback) — this
+  // never sends the captured block/thin page to the AI.
+  const checkReceivedFallback = async () => {
+    if (!received) return;
+    const page = received;
+    setReceived(null);
+    if (receivedMatch) {
+      await scanSource(receivedMatch);
+      return;
+    }
+    const normalized = normalizeUrl(page.url);
+    const normalizedExisting = new Set(sources.map(normalizeUrl));
+    if (!normalizedExisting.has(normalized)) {
+      await addCustomSource(normalized);
+    }
+    await scanSource(normalized);
+  };
+
   /** Cancel whichever source is currently scanning (single "Check" or "Check all" loop). */
   const cancelScan = (url: string) => {
     if (checkingAll && checkAllProgress?.url === url) stopCheckAllRef.current = true;
@@ -851,8 +941,30 @@ export function DiscountSection({ onQuotaUpdate }: { onQuotaUpdate?: (q: { used:
 
       {/* Confirmation strip for a page handed over by the "Scan with Event
           Calendar" bookmarklet — never auto-scans (see scanReceived's
-          comment); this is the only way that page's content gets used. */}
-      {received && (
+          comment); this is the only way that page's content gets used.
+          A block/thin-content page (see classifyReceivedPage) renders as a
+          warning instead — there's nothing in it worth scanning, so no
+          "Scan now" is offered, only "Check via <fallback>" (a plain URL
+          scan that lets the server retry + fall back on its own) and
+          Dismiss. */}
+      {received && received.problem && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+          <AlertCircle className="size-4 shrink-0 text-amber-600" />
+          <span>{receivedWarningMessage}</span>
+          <div className="ml-auto flex items-center gap-2">
+            {receivedFallback && (
+              <Button size="sm" className="gap-1.5" onClick={checkReceivedFallback}>
+                <RefreshCw className="size-3.5" />
+                Check via {receivedFallback.label}
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={dismissReceived}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
+      {received && !received.problem && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-sm">
           <ClipboardPaste className="size-4 shrink-0 text-primary" />
           <span>

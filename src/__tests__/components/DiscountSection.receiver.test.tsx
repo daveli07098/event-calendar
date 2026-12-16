@@ -36,7 +36,11 @@ function fetchStub(overrides: Record<string, FetchHandler> = {}) {
 
 const SHOP_ORIGIN = "https://fanatics.com";
 const SHOP_URL = "https://fanatics.com/nba/sale";
-const HTML = "<html><body>Summer sale 30% off code SAVE30</body></html>";
+// Must clear the new receiver's 100-readable-char "thin content" floor (see
+// classifyReceivedPage in DiscountSection.tsx) so these non-thin-content
+// tests still exercise the normal (non-warning) confirm strip.
+const HTML =
+  "<html><body>Summer sale 30% off code SAVE30. Free shipping on all orders over $50 this weekend only, while supplies last.</body></html>";
 
 /** Puts the app on the same URL the bookmarklet's window.open() target uses. */
 function goToReceiveUrl() {
@@ -194,5 +198,60 @@ describe("DiscountSection — bookmarklet receiver", () => {
 
     expect(screen.queryByText(/received page from/i)).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/discounts/scan")).toBe(false);
+  });
+
+  // Same shape blocked.test.ts uses for a spoofed-headers Akamai stub: small
+  // body carrying "page_owner":"AKAMAI" plus the visible "Access Denied"
+  // copy real users see on the interstitial.
+  const AKAMAI_BLOCK_HTML =
+    '<html><body><script>var akamai={"page_owner":"AKAMAI","bm_so":"1"};</script>Access Denied</body></html>';
+  // Well under the 100-readable-char floor once tags/head/body chrome strip out.
+  const THIN_HTML = '<html><head><title>Loading…</title></head><body><div id="root"></div></body></html>';
+
+  it("shows a block-page warning (no 'Scan now') for a bot-wall page, and 'Check via <fallback>' runs a URL-only scan", async () => {
+    goToReceiveUrl();
+    const fetchMock = fetchStub({
+      "GET /api/discounts/sources": () => ({ ok: true, json: async () => ({ sources: [SHOP_URL] }) }) as Response,
+      "POST /api/discounts/scan": () => ({ ok: true, json: async () => ({ result: null }) }) as Response,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DiscountSection />);
+    await screen.findByText("fanatics.com");
+
+    postDiscountPage({ html: AKAMAI_BLOCK_HTML });
+
+    await screen.findByText(/showed a block page instead of the shop \(access denied\)/i);
+    expect(screen.queryByText(/received page from/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /scan now|add as source/i })).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /check via coupons\.com — fanatics/i }));
+
+    await waitFor(() => {
+      const scanCalls = fetchMock.mock.calls.filter(([url]) => url === "/api/discounts/scan");
+      expect(scanCalls.length).toBeGreaterThan(0);
+    });
+    const scanCalls = fetchMock.mock.calls.filter(([url]) => url === "/api/discounts/scan");
+    const lastBody = JSON.parse((scanCalls.at(-1)![1] as RequestInit).body as string);
+    // URL-only — no pageContent, so the server does its own fetch+block
+    // detection and falls back to the configured source on its own.
+    expect(lastBody).toEqual({ url: SHOP_URL });
+    expect(lastBody).not.toHaveProperty("pageContent");
+
+    expect(screen.queryByText(/showed a block page/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a 'hadn't finished loading' warning for a near-empty (thin-content) received page", async () => {
+    goToReceiveUrl();
+    vi.stubGlobal("fetch", fetchStub());
+    render(<DiscountSection />);
+    await screen.findByText("marathonsports.hkstore.com");
+
+    postDiscountPage({ html: THIN_HTML });
+
+    await screen.findByText(/hadn't finished loading/i);
+    expect(screen.queryByText(/received page from/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /scan now|add as source/i })).not.toBeInTheDocument();
   });
 });

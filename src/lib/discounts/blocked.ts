@@ -37,7 +37,11 @@ const MAX_CHALLENGE_BYTES = 8 * 1024;
 
 /** True when `html` is small enough AND matches a known challenge-page marker. */
 function looksLikeChallengePage(html: string): boolean {
-  if (Buffer.byteLength(html, "utf8") >= MAX_CHALLENGE_BYTES) return false;
+  // TextEncoder (not Buffer.byteLength) so this module works unchanged when
+  // called client-side too (see DiscountSection's bookmarklet receiver) —
+  // both give an identical UTF-8 byte count, Buffer just isn't available in
+  // a browser bundle.
+  if (new TextEncoder().encode(html).length >= MAX_CHALLENGE_BYTES) return false;
   return CHALLENGE_MARKERS.some((re) => re.test(html));
 }
 
