@@ -3,7 +3,9 @@ import { dayKey, type AgendaEvent } from "@/lib/agenda";
 import type { ComponentProps } from "react";
 import { SALE_PLAN_TOTAL, useSalePlan, type SalePlanItem } from "@/lib/sale-plan";
 import { DayGroup, EventRow, HomeSection } from "./HomeSection";
-import { SALE_DAYS, clock, dayHeading, formatSpan, groupByDay } from "./home-sections";
+import { parseSaleTitle } from "@/lib/sale-title";
+import { compactSpan } from "./countdown-label";
+import { SALE_DAYS, clock, dayHeading, groupByDay } from "./home-sections";
 
 const HOUR_MS = 3_600_000;
 /** Sales opening within this window get a "Plan" checklist. */
@@ -30,25 +32,68 @@ export function TicketSalesSection({
     >
       {days.map((d) => (
         <DayGroup key={d.date} heading={dayHeading(d.date, now, timeZone)}>
-          {d.items.map((e) => {
-            const diff = new Date(e.start).getTime() - now.getTime();
-            const row = {
-              testId: "sale-row",
-              color: e.color,
-              time: e.allDay ? "All day" : clock(e.start, timeZone),
-              title: e.title,
-              chip: diff <= 0 ? "open now" : `in ${formatSpan(diff)}`,
-              chipTone: diff < HOUR_MS ? ("urgent" as const) : ("sale" as const),
-              onClick: () => onOpen(e.id, e.start),
-            };
-            return diff <= PLAN_WINDOW_MS
-              ? <PlannedSaleRow key={e.id} sale={e} row={row} />
-              : <EventRow {...row} />;
-          })}
+          {groupByEvent(d.items).map((g) =>
+            g.sales.length === 1 ? (
+              <SaleRow key={g.sales[0].id} sale={g.sales[0]} now={now} timeZone={timeZone} onOpen={onOpen} />
+            ) : (
+              <li key={g.eventName} data-testid="sale-group" className="min-w-0">
+                <p className="truncate px-1.5 pt-1 text-sm font-medium">{g.eventName}</p>
+                <ul>
+                  {g.sales.map((e) => (
+                    <SaleRow key={e.id} sale={e} now={now} timeZone={timeZone} onOpen={onOpen} grouped />
+                  ))}
+                </ul>
+              </li>
+            ),
+          )}
         </DayGroup>
       ))}
     </HomeSection>
   );
+}
+
+/** Sales of one day grouped by event name (first appearance order), so each name shows once. */
+function groupByEvent(items: AgendaEvent[]): { eventName: string; sales: AgendaEvent[] }[] {
+  const out: { eventName: string; sales: AgendaEvent[] }[] = [];
+  for (const e of items) {
+    const { eventName } = parseSaleTitle(e.title);
+    const g = out.find((x) => x.eventName === eventName);
+    if (g) g.sales.push(e);
+    else out.push({ eventName, sales: [e] });
+  }
+  return out;
+}
+
+/** "⭐ Live Nation 網站 · 會員優先發售" (second line of a sale). */
+function saleMeta(title: string): string[] {
+  const { emoji, vendor, saleType } = parseSaleTitle(title);
+  return [[emoji, vendor].filter(Boolean).join(" "), saleType ?? ""].filter(Boolean);
+}
+
+/** One sale: event name over a muted vendor line, or (grouped) just the vendor line under a shared name. */
+function SaleRow({
+  sale: e, now, timeZone, onOpen, grouped = false,
+}: {
+  sale: AgendaEvent;
+  now: Date;
+  timeZone: string;
+  onOpen: (id: string, startIso: string) => void;
+  grouped?: boolean;
+}) {
+  const diff = new Date(e.start).getTime() - now.getTime();
+  const meta = saleMeta(e.title);
+  const planned = diff <= PLAN_WINDOW_MS;
+  const row = {
+    testId: "sale-row",
+    color: e.color,
+    time: e.allDay ? "All day" : clock(e.start, timeZone),
+    title: grouped ? (meta.join(" · ") || "Sale") : parseSaleTitle(e.title).eventName,
+    sub: grouped ? null : meta.join(" · ") || null,
+    chip: diff <= 0 ? "open now" : `in ${compactSpan(diff)}`,
+    chipTone: diff < HOUR_MS ? ("urgent" as const) : ("sale" as const),
+    onClick: () => onOpen(e.id, e.start),
+  };
+  return planned ? <PlannedSaleRow sale={e} row={row} /> : <EventRow {...row} />;
 }
 
 const LABELS: Record<Exclude<SalePlanItem, "page">, (platform: string) => string> = {
@@ -72,7 +117,7 @@ function PlannedSaleRow({
     <>
       <EventRow
         {...row}
-        sub={`${done.length}/${SALE_PLAN_TOTAL} ready`}
+        sub={[row.sub, `${done.length}/${SALE_PLAN_TOTAL} ready`].filter(Boolean).join(" · ")}
         trailing={
           <button
             type="button"

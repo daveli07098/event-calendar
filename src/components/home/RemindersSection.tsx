@@ -1,22 +1,26 @@
+import { useState } from "react";
 import { Pin, PinOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ticketChipLabel, ticketSummaryLine, type TicketSummary } from "@/lib/bookmark-ticket";
 import { DayGroup, EventRow, HomeSection } from "./HomeSection";
+import { compactCountdown as countdownLabel } from "./countdown-label";
 import {
-  countdownLabel, dayHeading, groupByDay, listDay, notSkipped, subLabel, timeLabel, upcomingReminders,
+  dayHeading, groupByDay, listDay, notSkipped, subLabel, timeLabel, upcomingReminders,
   type HomeBookmark,
 } from "./home-sections";
 
 const MAX_COUNTDOWNS = 4;
+/** Upcoming bookmark rows listed before "Show more". */
+const INITIAL_ROWS = 5;
 
-/** "🎟 Got" / "👀 Want" pill in front of a reminder's title (skipped rows never reach here). */
+/** "🎟 Got" / "👀 Want" pill on a reminder's second line, before its venue (skipped rows never reach here). */
 function StatusChip({ status }: { status: HomeBookmark["status"] }) {
   const got = status === "got";
   return (
     <span
       data-testid="ticket-status"
       className={cn(
-        "mr-1.5 inline-block rounded-full px-1.5 py-px align-[1px] text-[10px] font-medium leading-tight",
+        "mr-1.5 inline-block rounded-full px-1.5 py-px align-[1px] text-[11px] font-medium leading-tight",
         got ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground",
       )}
     >
@@ -40,7 +44,10 @@ export function RemindersSection({
   const shownPins = pinned.filter(notSkipped).slice(0, MAX_COUNTDOWNS);
   const held = tickets ? ticketSummaryLine(tickets) : null;
   const upcoming = upcomingReminders(bookmarks, now, timeZone);
-  const days = groupByDay(upcoming, (b) => listDay(b, now, timeZone));
+  const [showAll, setShowAll] = useState(false);
+  const visibleRows = showAll ? upcoming : upcoming.slice(0, INITIAL_ROWS);
+  const hidden = upcoming.length - visibleRows.length;
+  const days = groupByDay(visibleRows, (b) => listDay(b, now, timeZone));
 
   return (
     <HomeSection
@@ -99,8 +106,8 @@ export function RemindersSection({
                 testId="reminder-row"
                 color={b.color}
                 time={timeLabel(b, now, timeZone)}
-                title={<><StatusChip status={b.status} />{b.title}</>}
-                sub={subLabel(b, now, timeZone)}
+                title={b.title}
+                sub={<><StatusChip status={b.status} />{subLabel(b, now, timeZone)}</>}
                 chip={countdownLabel(b, now, timeZone)}
                 onClick={() => onOpen(b.eventId, b.start)}
                 trailing={
@@ -121,6 +128,15 @@ export function RemindersSection({
             ))}
           </DayGroup>
         ))
+      )}
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="mt-2 min-h-10 w-full rounded-md border border-dashed px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          Show {hidden} more
+        </button>
       )}
     </HomeSection>
   );

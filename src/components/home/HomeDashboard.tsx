@@ -4,18 +4,21 @@ import { useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, CalendarDays, Check, Plus, Ticket, Trash2, X } from "lucide-react";
+import { Bell, Check, Plus, Trash2, X } from "lucide-react";
 import { dayKey, type AgendaEvent } from "@/lib/agenda";
 import { urlFromText } from "@/lib/notes";
 import { buttonVariants } from "@/components/ui/button";
 import { useNow } from "@/hooks/useNow";
 import type { TicketSummary } from "@/lib/bookmark-ticket";
+import { ticketSummaryLine } from "@/lib/bookmark-ticket";
+import { compactSpan } from "./countdown-label";
+import { CompactEmpty } from "./CompactEmpty";
 import { TicketSalesSection } from "./TicketSalesSection";
 import { RemindersSection } from "./RemindersSection";
 import { PersonalSection } from "./PersonalSection";
 import { ExplorerStrip } from "./ExplorerStrip";
 import {
-  formatSpan, listDay, personalDays, upcomingReminders, upcomingSales, type HomeBookmark,
+  SALE_DAYS, daysUntil, clock, listDay, notSkipped, personalDays, upcomingReminders, upcomingSales, type HomeBookmark,
 } from "./home-sections";
 
 export { countdownLabel, daysUntil, type HomeBookmark } from "./home-sections";
@@ -62,6 +65,7 @@ function summarize(
   personalTodayIds: string[],
   reminderTodayIds: string[],
   now: Date,
+  timeZone: string,
 ): string {
   const parts: string[] = [];
   const n = new Set([...personalTodayIds, ...reminderTodayIds]).size;
@@ -69,8 +73,14 @@ function summarize(
   if (n > 0) parts.push(`${n} event${n === 1 ? "" : "s"} today`);
   const next = sales.find((s) => new Date(s.start).getTime() > now.getTime());
   if (next) {
-    const when = formatSpan(new Date(next.start).getTime() - now.getTime());
-    parts.push(`${sales.length === 1 ? "1 sale opens" : `${sales.length} sales, next opens`} in ${when}`);
+    const ms = new Date(next.start).getTime() - now.getTime();
+    const days = daysUntil(next.start, now, timeZone);
+    // Under 48 h away, a clock time reads better than "32 h".
+    const when =
+      ms < 48 * 3_600_000 && days <= 1 && !next.allDay
+        ? `${days === 0 ? "today" : "tomorrow"} ${clock(next.start, timeZone)}`
+        : `in ${compactSpan(ms)}`;
+    parts.push(`${sales.length === 1 ? "1 sale opens" : `${sales.length} sales, next opens`} ${when}`);
   }
   return parts.join(" · ");
 }
@@ -110,11 +120,18 @@ export function HomeDashboard(props: HomeDashboardProps) {
   const remindersToday = upcomingReminders(bookmarks, now, timeZone).filter(
     (b) => listDay(b, now, timeZone) === todayKey,
   );
+  const bookmarkedIds = new Set(bookmarks.map((b) => b.eventId));
+  // Mirrors RemindersSection's own empty rule so an empty one collapses to a slim line.
+  const remindersEmpty =
+    pinned.filter(notSkipped).length === 0 &&
+    upcomingReminders(bookmarks, now, timeZone).length === 0 &&
+    !(props.tickets && ticketSummaryLine(props.tickets));
   const summary = summarize(
     sales,
     personalToday.map((e) => e.id),
     remindersToday.map((b) => b.eventId),
     now,
+    timeZone,
   );
 
   // Every item carries its own start, so the deep link lands on the right day
@@ -149,6 +166,29 @@ export function HomeDashboard(props: HomeDashboardProps) {
           : list.some((x) => x.eventId === b.eventId) ? list : [...list, b].sort(byStart),
       );
       setError("Could not update the countdown");
+    }
+  }
+
+  /** Explorer card's "Want" toggle: optimistic add/remove via PUT /api/events/:id/bookmark, reverted on failure. */
+  async function toggleWant(e: AgendaEvent, on: boolean) {
+    setError(null);
+    const had = bookmarks.find((x) => x.eventId === e.id);
+    const added: HomeBookmark = {
+      eventId: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color,
+      countdown: false, location: e.location, category: e.category, status: "want",
+    };
+    setBookmarks((l) => (on ? (l.some((x) => x.eventId === e.id) ? l : [...l, added]) : l.filter((x) => x.eventId !== e.id)));
+    try {
+      const res = await fetch(`/api/events/${e.id}/bookmark`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookmarked: on }),
+      });
+      if (!res.ok) throw new Error();
+      toast(on ? `Added to Reminders: ${e.title}` : `Removed from Reminders: ${e.title}`);
+    } catch {
+      setBookmarks((l) => (on ? l.filter((x) => x.eventId !== e.id) : had ? [...l, had] : l));
+      setError("Could not update the bookmark");
     }
   }
 
@@ -263,21 +303,40 @@ export function HomeDashboard(props: HomeDashboardProps) {
         </div>
       )}
 
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="min-w-0 space-y-4">
-          <TicketSalesSection sales={sales} now={now} timeZone={timeZone} onOpen={openEvent} />
-          <RemindersSection
-            bookmarks={bookmarks}
-            pinned={pinned}
-            tickets={props.tickets}
-            now={now}
-            timeZone={timeZone}
-            onOpen={openEvent}
-            onToggleCountdown={(b, on) => void setCountdown(b, on)}
-          />
-          <PersonalSection events={events} now={now} timeZone={timeZone} onOpen={openEvent} />
+      {/* Phones: one stack ordered Sales → Reminders → Explorer → Personal → Quick capture (the column wrappers dissolve via `contents`). lg+: left column, and Quick capture + Explorer on the right. */}
+      <div className="flex flex-col gap-4 sm:gap-6 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0 max-lg:contents lg:space-y-4">
+          <div className="order-1 min-w-0">
+            {sales.length === 0 ? (
+              <CompactEmpty label="Ticket sales" emoji="🎫" text={`no sales opening in the next ${SALE_DAYS} days`} />
+            ) : (
+              <TicketSalesSection sales={sales} now={now} timeZone={timeZone} onOpen={openEvent} />
+            )}
+          </div>
+          <div className="order-2 min-w-0">
+            {remindersEmpty ? (
+              <CompactEmpty
+                label="Reminders"
+                emoji="🔔"
+                text="bookmark an event in the calendar to get reminded"
+              />
+            ) : (
+              <RemindersSection
+                bookmarks={bookmarks}
+                pinned={pinned}
+                tickets={props.tickets}
+                now={now}
+                timeZone={timeZone}
+                onOpen={openEvent}
+                onToggleCountdown={(b, on) => void setCountdown(b, on)}
+              />
+            )}
+          </div>
+          <div className="order-4 min-w-0">
+            <PersonalSection events={events} now={now} timeZone={timeZone} onOpen={openEvent} />
+          </div>
           {isEmpty && (
-            <div className="text-center">
+            <div className="order-6 text-center">
               {/* /calendar has no "create" query param, so this opens the calendar where the + button lives. */}
               <Link href="/calendar" className={buttonVariants({ size: "sm" }) + " max-sm:h-10"}>
                 <Plus /> Create your first event
@@ -286,8 +345,18 @@ export function HomeDashboard(props: HomeDashboardProps) {
           )}
         </div>
 
-        <aside className="min-w-0 space-y-4">
-          <section aria-label="Quick capture" className={card}>
+        <aside className="min-w-0 max-lg:contents lg:space-y-4">
+          <ExplorerStrip
+            events={explorer}
+            now={now}
+            timeZone={timeZone}
+            onOpen={openEvent}
+            layout="column"
+            className="order-3 lg:order-2"
+            bookmarkedIds={bookmarkedIds}
+            onToggleBookmark={(e, on) => void toggleWant(e, on)}
+          />
+          <section aria-label="Quick capture" className={card + " order-5 lg:order-1"}>
             <h2 className={heading}>Quick capture</h2>
             <form
               onSubmit={(e) => {
@@ -354,23 +423,15 @@ export function HomeDashboard(props: HomeDashboardProps) {
                 })}
               </ul>
             )}
+            <Link
+              href="/settings"
+              className="mt-2 inline-flex min-h-10 items-center gap-1 rounded-md text-xs font-medium text-primary hover:underline"
+            >
+              <Bell className="size-3.5" /> Reminders setup
+            </Link>
           </section>
-
-          <nav aria-label="Quick links" className="flex flex-wrap gap-2">
-            <Link href="/calendar" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
-              <CalendarDays /> Calendar
-            </Link>
-            <Link href="/tickets" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
-              <Ticket /> Event Section
-            </Link>
-            <Link href="/settings" className={buttonVariants({ variant: "outline", size: "sm" }) + " max-sm:h-10"}>
-              <Bell /> Reminders setup
-            </Link>
-          </nav>
         </aside>
       </div>
-
-      <ExplorerStrip events={explorer} now={now} timeZone={timeZone} onOpen={openEvent} />
     </div>
   );
 }

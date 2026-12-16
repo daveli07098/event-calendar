@@ -152,7 +152,7 @@ export function subLabel(e: RowTiming, now: Date, timeZone: string): string | nu
 /** "35 min", "2 h", "6 d" */
 export function formatSpan(ms: number): string {
   const m = Math.max(Math.round(ms / 60_000), 1);
-  if (m < 60) return `${m} min`;
+  if (m < 60) return `${m} m`;
   if (m < 48 * 60) return `${Math.round(m / 60)} h`;
   return `${Math.round(m / 1440)} d`;
 }

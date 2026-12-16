@@ -61,7 +61,7 @@ describe("HomeDashboard", () => {
 
   it("shows countdown tiles and the empty hint", () => {
     const { unmount } = render(<HomeDashboard {...base} />);
-    expect(within(section("Reminders")).getByText(/Bookmark an event in the calendar/)).toBeTruthy();
+    expect(within(section("Reminders")).getByText(/bookmark an event in the calendar/)).toBeTruthy();
     unmount();
     render(
       <HomeDashboard
@@ -73,7 +73,7 @@ describe("HomeDashboard", () => {
       />,
     );
     const tiles = screen.getAllByTestId("countdown-tile");
-    expect(tiles[0].textContent).toContain("in 12 days");
+    expect(tiles[0].textContent).toContain("in 12 d");
     expect(tiles[0].textContent).toContain("NCT 127");
     expect(tiles[1].textContent).toContain("in 8 h");
   });
@@ -152,10 +152,10 @@ describe("HomeDashboard", () => {
 describe("HomeDashboard sections", () => {
   it("shows an empty state in every section", () => {
     render(<HomeDashboard {...base} />);
-    expect(within(section("Ticket sales")).getByText(/No ticket sales opening/)).toBeTruthy();
-    expect(within(section("Reminders")).getByText(/Bookmark an event/)).toBeTruthy();
-    expect(within(section("Personal")).getByText(/Nothing coming up in your own calendars/)).toBeTruthy();
-    expect(within(section("This week in Explorer")).getByText(/Nothing new in Event Explorer/)).toBeTruthy();
+    expect(within(section("Ticket sales")).getByText(/no sales opening/)).toBeTruthy();
+    expect(within(section("Reminders")).getByText(/bookmark an event/)).toBeTruthy();
+    expect(within(section("Personal")).getByText(/nothing coming up in your own calendars/)).toBeTruthy();
+    expect(within(section("This week in Explorer")).getByText(/nothing new in Event Explorer/)).toBeTruthy();
     expect(within(section("This week in Explorer")).getByRole("link", { name: /Open calendar/ }).getAttribute("href")).toBe("/calendar");
   });
 
@@ -204,7 +204,7 @@ describe("HomeDashboard sections", () => {
     );
     const reminders = within(section("Reminders"));
     const row = reminders.getByTestId("reminder-row");
-    expect(row.textContent).toContain("in 10 days");
+    expect(row.textContent).toContain("in 10 d");
     expect(reminders.getByText("Thu 5 Nov")).toBeTruthy();
     fireEvent.click(reminders.getByText("Presale"));
     expect(push).toHaveBeenCalledWith("/calendar?event=s1&date=2026-11-05");
@@ -226,8 +226,8 @@ describe("HomeDashboard sections", () => {
     const reminders = within(section("Reminders"));
     const rows = reminders.getAllByTestId("reminder-row");
     expect(rows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining("🎟 GotGot gig"),
-      expect.stringContaining("👀 WantMaybe gig"),
+      expect.stringContaining("Got gig🎟 Got"),
+      expect.stringContaining("Maybe gig👀 Want"),
     ]);
     expect(reminders.queryByText("Skipped gig")).toBeNull();
     expect(reminders.queryByTestId("countdown-tile")).toBeNull(); // a skipped pin is hidden too
@@ -275,3 +275,68 @@ describe("home section helpers", () => {
     expect(week.some((x) => x.e.title === "old run")).toBe(false);
   });
 });
+
+describe("Reminders row cap", () => {
+  it("shows 5 bookmark rows and expands with Show N more", () => {
+    const bms = Array.from({ length: 7 }, (_, i) => ({
+      eventId: `b${i}`, title: `Gig ${i}`, start: `2026-10-2${6 + (i % 3)}T11:00:00Z`, allDay: false, color: "#a0f", countdown: false,
+    }));
+    render(<HomeDashboard {...base} bookmarks={bms} />);
+    const reminders = within(section("Reminders"));
+    expect(reminders.getAllByTestId("reminder-row")).toHaveLength(5);
+    fireEvent.click(reminders.getByRole("button", { name: "Show 2 more" }));
+    expect(reminders.getAllByTestId("reminder-row")).toHaveLength(7);
+  });
+});
+
+describe("HomeDashboard layout and Explorer", () => {
+  const exp = (title: string, start: string, extra: Partial<AgendaEvent> = {}) =>
+    ev(title, "event-explorer", start, 2, { kind: "explorer", ...extra });
+
+  it("keeps the new-account links but drops the nav duplicates", () => {
+    render(<HomeDashboard {...base} />);
+    expect(screen.queryByRole("navigation", { name: "Quick links" })).toBeNull();
+    expect(screen.getByRole("link", { name: /Reminders setup/ }).getAttribute("href")).toBe("/settings");
+  });
+
+  it("says when the next sale opens if it is under 48 h away", () => {
+    // 2026-10-27T02:00Z = 10:00 HK tomorrow
+    render(<HomeDashboard {...base} events={[ev("Sale", "sale-ticket", "2026-10-27T02:00:00Z", 1)]} />);
+    expect(screen.getByText("1 sale opens tomorrow 10:00")).toBeTruthy();
+  });
+
+  it("filters Explorer cards with toggle chips and pages with Show more", () => {
+    const explorer = [
+      exp("Today gig", "2026-10-26T10:00:00Z"),
+      exp("Tomorrow gig", "2026-10-27T10:00:00Z"),
+      exp("Sat gig", "2026-10-31T10:00:00Z"),
+      ...Array.from({ length: 7 }, (_, i) => exp(`Extra ${i}`, "2026-10-28T10:00:00Z")),
+    ];
+    render(<HomeDashboard {...base} explorer={explorer} />);
+    const strip = within(section("This week in Explorer"));
+    expect(strip.getAllByTestId("explorer-card")).toHaveLength(8);
+    fireEvent.click(strip.getByRole("button", { name: /Show more/ }));
+    expect(strip.getAllByTestId("explorer-card")).toHaveLength(10);
+
+    const today = strip.getByRole("button", { name: /^Today/ });
+    fireEvent.click(today);
+    expect(today.getAttribute("aria-pressed")).toBe("true");
+    expect(strip.getAllByTestId("explorer-card")).toHaveLength(1);
+    fireEvent.click(strip.getByRole("button", { name: /^Weekend/ }));
+    expect(strip.getByText("Sat gig")).toBeTruthy();
+    expect(strip.getAllByTestId("explorer-card")).toHaveLength(1);
+  });
+
+  it("shows live chips and toggles a bookmark optimistically", async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ bookmarked: true }) });
+    const soon = exp("Soon gig", "2026-10-26T04:00:00Z"); // 12:00 HK, in 2 h
+    render(<HomeDashboard {...base} explorer={[soon]} />);
+    const strip = within(section("This week in Explorer"));
+    expect(strip.getByTestId("explorer-live").textContent).toBe("Starts in 2 h");
+    const btn = strip.getByRole("button", { name: "Want: Soon gig" });
+    fireEvent.click(btn);
+    await waitFor(() => expect(strip.getByRole("button", { name: "Remove bookmark: Soon gig" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(fetchMock).toHaveBeenCalledWith(`/api/events/${soon.id}/bookmark`, expect.objectContaining({ method: "PUT" }));
+  });
+});
+

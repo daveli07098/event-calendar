@@ -49,7 +49,7 @@ export function EventRow({
   color: string;
   time: string;
   title: ReactNode;
-  sub?: string | null;
+  sub?: ReactNode;
   chip?: string | null;
   chipTone?: "default" | "sale" | "urgent";
   onClick: () => void;

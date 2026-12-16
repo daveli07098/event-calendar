@@ -49,6 +49,22 @@ describe("TicketSalesSection sale-day plan", () => {
 
   it("marks the countdown chip urgent under 1h", () => {
     renderSection([sale("a", 0.5)]);
-    expect(screen.getByText("in 30 min").className).toContain("bg-red-500");
+    expect(screen.getByText("in 30 m").className).toContain("bg-red-500");
+  });
+
+  it("leads with the event name and puts vendor and sale type on line two", () => {
+    renderSection([sale("a", 100, { title: '⭐ Live Nation 網站 memberOrder: Underscores 2027' })]);
+    const row = screen.getByTestId("sale-row");
+    expect(row.textContent).toContain("Underscores 2027");
+    expect(row.textContent).toContain("⭐ Live Nation 網站 · 會員優先發售");
+  });
+
+  it("shows a repeated event name once with one line per sale", () => {
+    renderSection([
+      sale("a", 100, { title: "🎫 Ticketflap 公開發售: Underscores" }),
+      sale("b", 101, { title: "🎫 uutix 公開發售: Underscores" }),
+    ]);
+    expect(screen.getAllByText("Underscores")).toHaveLength(1);
+    expect(screen.getAllByTestId("sale-row")).toHaveLength(2);
   });
 });

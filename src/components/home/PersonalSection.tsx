@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { AgendaEvent } from "@/lib/agenda";
+import { CompactEmpty } from "./CompactEmpty";
 import { DayGroup, EventRow, HomeSection } from "./HomeSection";
 import { dayHeading, personalDays, soonChip, subLabel, timeLabel } from "./home-sections";
 
@@ -23,14 +24,18 @@ export function PersonalSection({
   const hidden = days.length - visible.length;
   const total = days.reduce((n, d) => n + d.items.length, 0);
 
+  if (days.length === 0) {
+    return <CompactEmpty label="Personal" emoji="👤" text="nothing coming up in your own calendars" />;
+  }
+
   return (
     <HomeSection
       label="Personal"
       emoji="👤"
       title="Personal"
       count={total}
-      isEmpty={days.length === 0}
-      empty="Nothing coming up in your own calendars"
+      isEmpty={false}
+      empty=""
     >
       {visible.map((d) => (
         <DayGroup key={d.date} heading={dayHeading(d.date, now, timeZone)}>
