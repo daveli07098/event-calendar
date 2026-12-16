@@ -428,3 +428,37 @@ describe("TicketSection — Category Detection calendar list", () => {
     });
   });
 });
+
+describe("TicketSection — scan error messages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchParams = new URLSearchParams();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function scanWith(scrape: () => Promise<Response>) {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) =>
+      url === "/api/tickets/scrape" && init?.method === "POST" ? scrape() : okJson({})));
+    render(<TicketSection />);
+    fireEvent.change(screen.getByPlaceholderText(/timable\.com/i), { target: { value: "https://example.com/event/1" } });
+    fireEvent.click(screen.getByRole("button", { name: /^scan$/i }));
+  }
+
+  it("names the HTTP status when the scrape returns a non-JSON 504 (maxDuration timeout)", async () => {
+    await scanWith(async () => new Response("An error occurred with your deployment", { status: 504 }));
+    await waitFor(() => {
+      expect(screen.getByText(/server took too long or failed \(HTTP 504\)/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/network error/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the network-error text for a real fetch() rejection", async () => {
+    await scanWith(() => Promise.reject(new TypeError("Failed to fetch")));
+    await waitFor(() => {
+      expect(screen.getByText(/network error — please try again/i)).toBeInTheDocument();
+    });
+  });
+});

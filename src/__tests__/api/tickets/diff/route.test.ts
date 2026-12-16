@@ -193,3 +193,131 @@ describe("POST /api/tickets/diff — missing performance slots", () => {
     expect(json.missingSlots).toEqual([]);
   });
 });
+
+// Real page (timable.com BABYMONSTER "CHOOM" 2027 香港站): an add-on Jan 8 night was
+// announced after the user stored the Jan 9–10 run. The scrape's first slot (and so
+// ticket.date/time) is Jan 8 20:00 — comparing against it proposed moving the stored
+// run to Jan 8.
+describe("POST /api/tickets/diff — multi-slot page with an added night (BABYMONSTER)", () => {
+  const BM_URL = "https://timable.com/hk/zh/event/6a015d84b4b2e9056dd5dcc3/BABYMONSTER";
+  const bmTicket = {
+    ...baseTicket,
+    title: 'BABYMONSTER "CHOOM" 世界巡迴演唱會 2027 香港站',
+    sourceUrl: BM_URL,
+    date: "2027-01-08",
+    time: "20:00",
+    endDate: "2027-01-10",
+    endTime: "21:00",
+    venue: "亞洲國際博覽館 ARENA",
+    sourceTimezone: "+08:00" as string | null,
+    // Raw Timable ticketing[] window labels, as older scrapes / stale clients still send them.
+    ticketPlatforms: [
+      "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票",
+      "滙豐Mastercard 優先訂票 HSBC Mastercard",
+      "Trip.com 搶先訂票 Trip.com Presale",
+      "Live Nation 會員優先訂票 Live Nation Members Presale",
+      "購票通 Cityline",
+    ],
+    slots: [
+      { date: "2027-01-08", endDate: null, time: "20:00", endTime: "23:00", label: "Jan 8 · 20:00–23:00" },
+      { date: "2027-01-09", endDate: "2027-01-10", time: "18:00", endTime: "21:00", label: "Jan 9–Jan 10 · 18:00–21:00" },
+    ],
+  };
+
+  /** Stored Jan 9–10 run at 20:00 HKT (12:00Z), ending Jan 10 22:00 HKT (14:00Z). */
+  function storedRun(description = `x\n\nVenue: 亞洲國際博覽館 ARENA\n\nTicket URL: ${BM_URL}`) {
+    return {
+      ...mockEvent({
+        id: "evt-run",
+        calendarId: "cal-1",
+        startTime: new Date("2027-01-09T12:00:00.000Z"),
+        endTime: new Date("2027-01-10T14:00:00.000Z"),
+        description,
+      }),
+      calendar: mockCalendar({ id: "cal-1", name: "event-explorer" }),
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+    prismaMock.calendar.findMany.mockResolvedValue([mockCalendar({ id: "cal-1", name: "event-explorer" })]);
+  });
+
+  it("compares the stored run against the slot covering it: no date change, time 20:00 → 18:00, Jan 8 missing", async () => {
+    prismaMock.event.findMany.mockResolvedValue([storedRun()]);
+    const res = await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }));
+    const json = await res.json();
+
+    const byField = (f: string) => json.changes.find((c: { field: string }) => c.field === f);
+    expect(byField("date")).toBeUndefined();
+    expect(byField("time")).toMatchObject({ oldValue: "20:00", newValue: "18:00" });
+    expect(byField("endTime")).toMatchObject({ oldValue: "22:00", newValue: "21:00" });
+    expect(json.missingSlots).toEqual([
+      { date: "2027-01-08", endDate: null, time: "20:00", endTime: "23:00", label: "Jan 8 · 20:00–23:00" },
+    ]);
+  });
+
+  it("still diffs the stale Jan 9–10 run after the added Jan 8 night has been stored", async () => {
+    const jan8 = {
+      ...storedRun(),
+      id: "evt-jan8",
+      startTime: new Date("2027-01-08T12:00:00.000Z"), // 20:00 HKT
+      endTime: new Date("2027-01-08T15:00:00.000Z"), // 23:00 HKT
+    };
+    prismaMock.event.findMany.mockResolvedValue([jan8, storedRun()]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }))).json();
+    expect(json.eventId).toBe("evt-run");
+    expect(json.changes.find((c: { field: string }) => c.field === "date")).toBeUndefined();
+    expect(json.changes.find((c: { field: string }) => c.field === "time")).toMatchObject({ oldValue: "20:00", newValue: "18:00" });
+    expect(json.missingSlots).toEqual([]);
+  });
+
+  it("reports no date/time change when the stored run already matches its slot", async () => {
+    const matching = {
+      ...storedRun(),
+      startTime: new Date("2027-01-09T10:00:00.000Z"), // 18:00 HKT
+      endTime: new Date("2027-01-10T13:00:00.000Z"), // 21:00 HKT
+    };
+    prismaMock.event.findMany.mockResolvedValue([matching]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }))).json();
+    const fields = json.changes.map((c: { field: string }) => c.field);
+    expect(fields).not.toContain("date");
+    expect(fields).not.toContain("time");
+    expect(fields).not.toContain("endTime");
+  });
+
+  it("lists sale platforms as a clean, deduped platform list (not presale window labels)", async () => {
+    prismaMock.event.findMany.mockResolvedValue([storedRun()]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }))).json();
+    const platforms = json.changes.find((c: { field: string }) => c.field === "ticketPlatforms");
+    expect(platforms).toMatchObject({ oldValue: null, newValue: "Trip.com / Live Nation / Cityline" });
+  });
+
+  it("does not flag platforms when the stored list only differs by label wording or order", async () => {
+    prismaMock.event.findMany.mockResolvedValue([
+      storedRun(`x\n\n售票平台 Platforms: Cityline, Live Nation, Trip.com\n\nTicket URL: ${BM_URL}`),
+    ]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }))).json();
+    expect(json.changes.find((c: { field: string }) => c.field === "ticketPlatforms")).toBeUndefined();
+  });
+
+  it("does not flag prices that only differ in order or spacing", async () => {
+    prismaMock.event.findMany.mockResolvedValue([
+      storedRun(`x\n\n門票票價 Ticket Prices: HK$999 / HK$2,299\n\nTicket URL: ${BM_URL}`),
+    ]);
+    const ticket = { ...bmTicket, ticketPrices: ["HK$2,299", "HK$ 999"] };
+    const json = await (await POST(makeReq({ url: BM_URL, ticket, tzOffsetMinutes: -480 }))).json();
+    expect(json.changes.find((c: { field: string }) => c.field === "ticketPrices")).toBeUndefined();
+  });
+
+  it("keeps the legacy date comparison when no slot overlaps the stored event", async () => {
+    const moved = { ...storedRun(), startTime: new Date("2027-01-05T12:00:00.000Z"), endTime: new Date("2027-01-05T14:00:00.000Z") };
+    prismaMock.event.findMany.mockResolvedValue([moved]);
+    const json = await (await POST(makeReq({ url: BM_URL, ticket: bmTicket, tzOffsetMinutes: -480 }))).json();
+    expect(json.changes.find((c: { field: string }) => c.field === "date")).toMatchObject({
+      oldValue: "2027-01-05",
+      newValue: "2027-01-08",
+    });
+  });
+});

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { detectTimezoneFromUrl } from "@/lib/source-timezone";
+import { normalizeTicketPlatforms } from "@/lib/ticket-platforms";
+import { matchSlotForRange, utcToLocal as utcToLocalShared, type TicketSlot } from "@/lib/ticket-slots";
 
 // ---------------------------------------------------------------------------
 // Types (mirrored from scrape route — keep in sync)
@@ -10,6 +12,8 @@ interface ScrapedTicket {
   title: string;
   date: string | null;
   time: string | null;
+  endDate?: string | null;
+  endTime?: string | null;
   venue: string | null;
   location: string | null;
   description: string | null;
@@ -24,14 +28,7 @@ interface ScrapedTicket {
   slots?: Array<TicketSlot> | null;
 }
 
-/** Performance slot as emitted by the scrape route and accepted by the add flow. */
-export interface TicketSlot {
-  date: string;
-  endDate: string | null;
-  time: string | null;
-  endTime: string | null;
-  label: string;
-}
+export type { TicketSlot };
 
 export interface FieldChange {
   field: string;           // machine key
@@ -78,7 +75,8 @@ function parseStored(description: string | null): {
 
   const pricesLine = description.match(/Ticket Prices: (.+)/)?.[1] ?? null;
   const platformsLine = description.match(/Platforms: (.+)/)?.[1] ?? null;
-  const saleDateLine = description.match(/Sale Date: (.+)/)?.[1] ?? null;
+  // Lookbehind: "First Sale Date:" must not be read as the public "Sale Date:" line.
+  const saleDateLine = description.match(/(?<!First )Sale Date: (.+)/)?.[1] ?? null;
   const saleFirstDateLine = description.match(/First Sale Date: (.+)/)?.[1] ?? null;
   const venueLine = description.match(/Venue: (.+)/)?.[1] ?? null;
   const locationLine = description.match(/Location: (.+)/)?.[1] ?? null;
@@ -129,20 +127,7 @@ function extractLabelFromTitle(title: string): string | null {
  * offsetMinutes = new Date().getTimezoneOffset() from the client
  * (negative for UTC+ zones, e.g. -480 for HKT)
  */
-function utcToLocal(utcDate: Date, offsetMinutes: number, sourceTimezone?: string | null): { date: string; time: string } {
-  if (sourceTimezone) {
-    const sign = sourceTimezone.startsWith("-") ? -1 : 1;
-    const [hh = "0", mm = "0"] = sourceTimezone.replace(/[+-]/, "").split(":");
-    const offsetMs = sign * (parseInt(hh, 10) * 60 + parseInt(mm, 10)) * 60_000;
-    const local = new Date(utcDate.getTime() + offsetMs);
-    return { date: local.toISOString().slice(0, 10), time: local.toISOString().slice(11, 16) };
-  }
-  // localMs = utcMs - offsetMinutes * 60000
-  // For HKT (offset=-480): utcMs - (-480*60000) = utcMs + 8h ✓
-  const localMs = utcDate.getTime() - offsetMinutes * 60_000;
-  const d = new Date(localMs);
-  return { date: d.toISOString().slice(0, 10), time: d.toISOString().slice(11, 16) };
-}
+const utcToLocal = utcToLocalShared; // implementation shared with update/route.ts via @/lib/ticket-slots
 
 /** Normalise a date string to "YYYY-MM-DD" for comparison. Returns original string if can't parse. */
 function normDate(d: string | null): string | null {
@@ -198,6 +183,10 @@ function computeMissingSlots(slots: TicketSlot[], covered: Set<string>): TicketS
 
 /** Join array nicely for display / comparison */
 const join = (arr: string[] | null) => arr?.join(" / ") ?? null;
+
+/** Order/case/whitespace-insensitive key — "HK$1,299 / HK$999" == "hk$999/HK$1,299". */
+const listKey = (arr: string[] | null) =>
+  arr?.length ? arr.map((s) => s.replace(/\s+/g, "").toLowerCase()).sort().join("|") : null;
 
 // ---------------------------------------------------------------------------
 // Route: POST /api/tickets/diff
@@ -300,42 +289,75 @@ export async function POST(req: NextRequest) {
   // With several performance events (one per slot), compare the main-event
   // fields against the one on the scraped primary date rather than an arbitrary row.
   const primaryDate = normDate(ticket.date);
-  const mainEvent = performanceEvents.find((e) => utcToLocal(e.startTime, tzOffsetMinutes, sourceTimezone).date === primaryDate)
+  // Multi-slot pages: once the added night (the page's first slot) is stored too,
+  // it would always win the primary-date match and hide a stale run behind it —
+  // so prefer the performance event whose own slot's times differ from it.
+  const multiSlot = !!ticket.slots && ticket.slots.length > 1;
+  const slotDrifted = (e: (typeof performanceEvents)[number]) => {
+    const s = utcToLocal(e.startTime, tzOffsetMinutes, sourceTimezone);
+    const end = e.endTime ? utcToLocal(e.endTime, tzOffsetMinutes, sourceTimezone) : null;
+    const slot = matchSlotForRange(ticket.slots, s.date, end?.date ?? null);
+    return !!slot && ((!!slot.time && slot.time !== s.time) || (!!slot.endTime && !!end && slot.endTime !== end.time));
+  };
+  const mainEvent = (multiSlot && performanceEvents.length > 1 ? performanceEvents.find(slotDrifted) : undefined)
+    ?? performanceEvents.find((e) => utcToLocal(e.startTime, tzOffsetMinutes, sourceTimezone).date === primaryDate)
     ?? firstPerformance;
   const stored = parseStored(mainEvent.description);
 
   // Convert stored UTC timestamp to user-local date/time for comparison
   const localStart = utcToLocal(mainEvent.startTime, tzOffsetMinutes, sourceTimezone);
+  const localEnd = mainEvent.endTime ? utcToLocal(mainEvent.endTime, tzOffsetMinutes, sourceTimezone) : null;
+
+  // Multi-slot pages (e.g. an add-on Jan 8 20:00 night + a Jan 9–10 18:00 run):
+  // ticket.date/time is just the FIRST slot. Compare the stored event against
+  // the slot covering its own dates instead — otherwise a rescan proposes
+  // "moving" an existing run onto another night (which belongs in missingSlots).
+  // No overlapping slot (or a single-slot page) keeps the legacy comparison.
+  const matchedSlot = ticket.slots && ticket.slots.length > 1
+    ? matchSlotForRange(ticket.slots, localStart.date, localEnd?.date ?? null)
+    : null;
 
   // Build diff
   const changes: FieldChange[] = [];
 
   // --- Event date ---
+  // A matched slot covers the stored start date by construction (or overlaps
+  // its range), so its dates are not a "change" — the stored row IS that slot.
   const storedDate = normDate(localStart.date);
-  const newDate = normDate(ticket.date);
+  const newDate = matchedSlot ? null : normDate(ticket.date);
   if (newDate && storedDate !== newDate) {
     changes.push({ field: "date", label: "Event Date 演出日期", oldValue: storedDate, newValue: newDate });
   }
 
   // --- Event time (both in local timezone) ---
   const storedTime = localStart.time;
-  const newTime = ticket.time;
+  const newTime = matchedSlot ? matchedSlot.time : ticket.time;
   if (newTime && storedTime !== newTime) {
     changes.push({ field: "time", label: "Event Time 演出時間", oldValue: storedTime, newValue: newTime });
+  }
+
+  // --- End time (slot-matched only: single-slot pages never compared it, and
+  // legacy rows carry a synthetic +2h end that would flag on every rescan) ---
+  if (matchedSlot?.endTime && localEnd && localEnd.time !== matchedSlot.endTime) {
+    changes.push({ field: "endTime", label: "End Time 完場時間", oldValue: localEnd.time, newValue: matchedSlot.endTime });
   }
 
   // --- Ticket prices ---
   const storedPrices = join(stored.prices);
   const newPrices = join(ticket.ticketPrices);
-  if (newPrices && storedPrices !== newPrices) {
+  if (newPrices && listKey(stored.prices) !== listKey(ticket.ticketPrices)) {
     changes.push({ field: "ticketPrices", label: "Ticket Prices 門票票價", oldValue: storedPrices, newValue: newPrices });
   }
 
   // --- Ticket platforms ---
-  const storedPlatforms = join(stored.platforms);
-  const newPlatforms = join(ticket.ticketPlatforms);
-  if (newPlatforms && storedPlatforms !== newPlatforms) {
-    changes.push({ field: "ticketPlatforms", label: "Sale Platforms 售票平台", oldValue: storedPlatforms, newValue: newPlatforms });
+  // Normalise both sides: older scrapes stored sale-window labels
+  // ("Trip.com 搶先訂票 Trip.com Presale") and stale clients may still send them.
+  // An empty stored side (field never written) still shows as an addition.
+  const storedPlatformList = normalizeTicketPlatforms(stored.platforms);
+  const newPlatformList = normalizeTicketPlatforms(ticket.ticketPlatforms);
+  const newPlatforms = join(newPlatformList);
+  if (newPlatforms && listKey(storedPlatformList) !== listKey(newPlatformList)) {
+    changes.push({ field: "ticketPlatforms", label: "Sale Platforms 售票平台", oldValue: join(storedPlatformList), newValue: newPlatforms });
   }
 
   // --- Sale window dates ---

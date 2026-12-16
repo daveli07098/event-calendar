@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { enrichLocationWithCountry } from "@/lib/detect-country";
 import { calendarIsWritable } from "@/lib/event-access";
 import { detectTimezoneFromUrl } from "@/lib/source-timezone";
+import { normalizeTicketPlatforms } from "@/lib/ticket-platforms";
+import { matchSlotForRange, utcToLocal, type TicketSlot } from "@/lib/ticket-slots";
 
 interface ScrapedTicket {
   title: string;
@@ -21,6 +23,7 @@ interface ScrapedTicket {
   category?: string | null;
   country?: string | null;
   sourceTimezone?: string | null; // ±HH:MM offset from scrape route (e.g. "+09:00" for JST)
+  slots?: TicketSlot[] | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -30,7 +33,8 @@ function buildDescription(ticket: ScrapedTicket): string {
   const parts: string[] = [];
   if (ticket.description) parts.push(ticket.description);
   if (ticket.ticketPrices?.length) parts.push(`門票票價 Ticket Prices: ${ticket.ticketPrices.join(" / ")}`);
-  if (ticket.ticketPlatforms?.length) parts.push(`售票平台 Platforms: ${ticket.ticketPlatforms.join(", ")}`);
+  const platforms = normalizeTicketPlatforms(ticket.ticketPlatforms);
+  if (platforms?.length) parts.push(`售票平台 Platforms: ${platforms.join(", ")}`);
   if (ticket.saleDates?.length) {
     parts.push(`Sale Windows:\n${ticket.saleDates.map(w => `  ${w.label}: ${w.date}${w.time ? " " + w.time : ""}${w.endDate ? ` – ${w.endDate}${w.endTime ? " " + w.endTime : ""}` : ""}`).join("\n")}`);
   } else {
@@ -174,7 +178,33 @@ export async function PATCH(req: NextRequest) {
     description: buildDescription(ticket), // always rebuild with latest data
   };
 
-  if (apply.has("date") || apply.has("time")) {
+  // Multi-slot page: the stored row is updated from the slot covering its own
+  // dates (same match as diff/route.ts), never from ticket.date/time — those are
+  // just the page's first slot and would move a Jan 9–10 run onto Jan 8.
+  const storedStart = utcToLocal(existingEvent.startTime, tzOffsetMinutes, sourceTimezone);
+  const storedEnd = existingEvent.endTime ? utcToLocal(existingEvent.endTime, tzOffsetMinutes, sourceTimezone) : null;
+  const matchedSlot = ticket.slots && ticket.slots.length > 1
+    ? matchSlotForRange(ticket.slots, storedStart.date, storedEnd?.date ?? null)
+    : null;
+
+  if (matchedSlot && (apply.has("date") || apply.has("time") || apply.has("endTime"))) {
+    // Keep the stored dates (the slot covers them); take start/end clock times
+    // from the slot when applied. Both sides are venue wall-clock.
+    const newStart = parseLocalToUTC(
+      storedStart.date,
+      apply.has("time") && matchedSlot.time ? matchedSlot.time : storedStart.time,
+      tzOffsetMinutes,
+      sourceTimezone,
+    );
+    const endDay = storedEnd?.date ?? storedStart.date;
+    const endClock = apply.has("endTime") && matchedSlot.endTime ? matchedSlot.endTime : storedEnd?.time ?? null;
+    let newEnd = endClock ? parseLocalToUTC(endDay, endClock, tzOffsetMinutes, sourceTimezone) : null;
+    if (newStart) {
+      if (!newEnd || newEnd <= newStart) newEnd = new Date(newStart.getTime() + 2 * 3600_000);
+      mainUpdate.startTime = newStart;
+      mainUpdate.endTime = newEnd;
+    }
+  } else if (apply.has("date") || apply.has("time")) {
     const dateSrc = apply.has("date") ? ticket.date : existingEvent.startTime.toISOString().slice(0, 10);
     // For time: if user applied the time change use ticket.time (local), else keep stored UTC time
     const timeSrc = apply.has("time") ? ticket.time : null;

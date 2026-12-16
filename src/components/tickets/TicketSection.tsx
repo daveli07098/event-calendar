@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { EVENT_CATEGORIES, CATEGORY_LABELS, type EventCategory } from "@/types";
 import { useAbortableRequest } from "@/lib/use-abortable-request";
+import { clientFetch, readJson, requestErrorMessage } from "@/lib/client-request";
 import { matchVenueConfig } from "@/lib/venue-seatmap";
 import { useVenueSeatMaps } from "@/lib/venue-seatmap/use-venue-seatmaps";
 import { EXPLORER_CALENDAR_NAME, calendarDisplayName, isExplorerCalendarName } from "@/lib/calendar-names";
@@ -357,14 +358,16 @@ export function TicketSection() {
     const signal = scrapeAbort.start();
 
     try {
-      const res = await fetch("/api/tickets/scrape", {
+      const res = await clientFetch("/api/tickets/scrape", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: trimmed, method: extractMethod }),
         signal,
       });
 
-      const data = await res.json();
+      // Non-JSON non-OK (e.g. a 504 after the route's maxDuration) throws an
+      // HttpResponseError naming the status — surfaced by the catch below.
+      const data = await readJson(res);
 
       if (!res.ok) {
         setErrorMsg(data.error ?? "Failed to scrape the URL");
@@ -444,7 +447,7 @@ export function TicketSection() {
       const bestDup = data.duplicateCandidates?.find((c: { similarityScore: number }) => c.similarityScore >= 0.9);
       if (bestDup) setMergeTarget(bestDup.id);
       else setMergeTarget(null);
-    } catch {
+    } catch (e) {
       if (signal.aborted && signal.reason === "cancel") {
         // User-initiated cancel — drop back to the input state with the
         // typed URL intact (do NOT call handleReset, which clears it).
@@ -454,7 +457,8 @@ export function TicketSection() {
       if (signal.aborted && signal.reason === "timeout") {
         setErrorMsg("This took too long — the AI provider may be busy. Please try again.");
       } else {
-        setErrorMsg("Network error — please try again");
+        // fetch() rejection → network error; HTTP/non-JSON/other → the real cause.
+        setErrorMsg(requestErrorMessage(e));
       }
       setStatus("error");
     }
@@ -585,7 +589,7 @@ export function TicketSection() {
       const ticketPayload = omitSales
         ? { ...ticket, title: baseTitle, date: resolvedDate, time: resolvedTime, endDate: resolvedEndDate, endTime: resolvedEndTime, venue: resolvedVenue, location: resolvedLocation, category: resolvedCategory, artist: resolvedArtist, saleDates: null, saleDate: null, saleFirstDate: null }
         : { ...ticket, title: baseTitle, date: resolvedDate, time: resolvedTime, endDate: resolvedEndDate, endTime: resolvedEndTime, venue: resolvedVenue, location: resolvedLocation, category: resolvedCategory, artist: resolvedArtist };
-      return fetch("/api/tickets/add", {
+      return clientFetch("/api/tickets/add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -607,7 +611,7 @@ export function TicketSection() {
         let calName = EXPLORER_CALENDAR_NAME;
         for (const [i, run] of runsToAdd.entries()) {
           const res = await addOneSlot(run.date, ticket.time, run.endDate, ticket.endTime, i > 0, run);
-          const data = await res.json();
+          const data = await readJson(res);
           if (!res.ok) {
             toast.error(data.error ?? "Failed to add event");
             setStatus("scraped");
@@ -626,7 +630,7 @@ export function TicketSection() {
         let calName = EXPLORER_CALENDAR_NAME;
         for (const [i, slot] of slotsToAdd.entries()) {
           const res = await addOneSlot(slot.date, slot.time, slot.endDate, slot.endTime, i > 0);
-          const data = await res.json();
+          const data = await readJson(res);
           if (!res.ok) {
             toast.error(data.error ?? "Failed to add event");
             setStatus("scraped");
@@ -641,7 +645,7 @@ export function TicketSection() {
       } else {
         // Single event
         const res = await addOneSlot(null, null, null, null);
-        const data = await res.json();
+        const data = await readJson(res);
         if (!res.ok) {
           toast.error(data.error ?? "Failed to add event");
           setStatus("scraped");
@@ -652,8 +656,8 @@ export function TicketSection() {
         setStatus("done");
         toast.success(`Event added to "${data.calendarName}"!`);
       }
-    } catch {
-      toast.error("Network error — please try again");
+    } catch (e) {
+      toast.error(requestErrorMessage(e));
       setStatus("scraped");
     }
   };
@@ -668,7 +672,7 @@ export function TicketSection() {
     try {
       let calName = EXPLORER_CALENDAR_NAME;
       for (const [i, slot] of toAdd.entries()) {
-        const res = await fetch("/api/tickets/add", {
+        const res = await clientFetch("/api/tickets/add", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -686,7 +690,7 @@ export function TicketSection() {
             ...(diffResult.eventCalendarId ? { targetCalendarId: diffResult.eventCalendarId } : {}),
           }),
         });
-        const data = await res.json();
+        const data = await readJson(res);
         if (!res.ok) {
           toast.error(data.error ?? "Failed to add event");
           return;
@@ -697,8 +701,8 @@ export function TicketSection() {
       setAddedCalendarName(calendarDisplayName(calName));
       setStatus("done");
       toast.success(`${toAdd.length} performance${toAdd.length > 1 ? "s" : ""} added to "${calendarDisplayName(calName)}"!`);
-    } catch {
-      toast.error("Network error — please try again");
+    } catch (e) {
+      toast.error(requestErrorMessage(e));
     } finally {
       setAddingMissing(false);
     }
@@ -746,7 +750,7 @@ export function TicketSection() {
     setStatus("updating");
 
     try {
-      const res = await fetch("/api/tickets/update", {
+      const res = await clientFetch("/api/tickets/update", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -760,7 +764,7 @@ export function TicketSection() {
         }),
       });
 
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         toast.error(data.error ?? "Failed to update event");
         setStatus("diff");
@@ -770,8 +774,8 @@ export function TicketSection() {
       setAddedCalendarName(EXPLORER_CALENDAR_NAME);
       setStatus("done");
       toast.success(`Updated ${selectedFields.size} field${selectedFields.size > 1 ? "s" : ""}!`);
-    } catch {
-      toast.error("Network error — please try again");
+    } catch (e) {
+      toast.error(requestErrorMessage(e));
       setStatus("diff");
     }
   };

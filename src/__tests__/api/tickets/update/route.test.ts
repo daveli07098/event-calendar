@@ -315,3 +315,60 @@ describe("PATCH /api/tickets/update", () => {
     });
   });
 });
+
+// Multi-slot page (BABYMONSTER 2027 香港站): ticket.date/time is the first slot
+// (add-on Jan 8 20:00). Applying the diff's "time"/"endTime" for the stored Jan 9–10
+// run must take the times of the slot covering it and keep the run's dates.
+describe("PATCH /api/tickets/update — multi-slot page applies the matched slot", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+  });
+
+  const slotTicket = {
+    ...baseTicket,
+    date: "2027-01-08",
+    time: "20:00",
+    sourceTimezone: "+08:00",
+    slots: [
+      { date: "2027-01-08", endDate: null, time: "20:00", endTime: "23:00", label: "Jan 8" },
+      { date: "2027-01-09", endDate: "2027-01-10", time: "18:00", endTime: "21:00", label: "Jan 9–10" },
+    ],
+  };
+
+  it("moves the Jan 9–10 run to 18:00–21:00 without touching its dates", async () => {
+    const run = withCalendar(
+      mockEvent({
+        id: "evt-run",
+        calendarId: "cal-1",
+        startTime: new Date("2027-01-09T12:00:00.000Z"), // 20:00 HKT
+        endTime: new Date("2027-01-10T14:00:00.000Z"), // 22:00 HKT
+      }),
+      { userId: "user-1" }
+    );
+    prismaMock.event.findMany.mockResolvedValue([run]);
+    prismaMock.event.update.mockResolvedValue(run);
+
+    const res = await PATCH(
+      makeReq({ eventId: "evt-run", appliedFields: ["time", "endTime"], ticket: slotTicket, tzOffsetMinutes: -480 })
+    );
+    expect(res.status).toBe(200);
+    const data = prismaMock.event.update.mock.calls[0][0].data;
+    expect(data.startTime).toEqual(new Date("2027-01-09T10:00:00.000Z")); // Jan 9 18:00 HKT
+    expect(data.endTime).toEqual(new Date("2027-01-10T13:00:00.000Z")); // Jan 10 21:00 HKT
+  });
+
+  it("writes the platform line as a clean list", async () => {
+    const run = withCalendar(mockEvent({ id: "evt-run", calendarId: "cal-1" }), { userId: "user-1" });
+    prismaMock.event.findMany.mockResolvedValue([run]);
+    prismaMock.event.update.mockResolvedValue(run);
+    await PATCH(
+      makeReq({
+        eventId: "evt-run",
+        appliedFields: ["ticketPlatforms"],
+        ticket: { ...baseTicket, ticketPlatforms: ["Trip.com 搶先訂票 Trip.com Presale", "購票通 Cityline"] },
+      })
+    );
+    expect(prismaMock.event.update.mock.calls[0][0].data.description).toContain("Platforms: Trip.com, Cityline");
+  });
+});

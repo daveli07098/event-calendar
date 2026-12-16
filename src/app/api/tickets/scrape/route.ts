@@ -28,6 +28,7 @@ import {
 import { parseJsonLoose } from "@/lib/ai/client";
 import { hasOpenCode, openCodeChat } from "@/lib/ai/opencode";
 import { detectTimezoneFromUrl } from "@/lib/source-timezone";
+import { normalizeTicketPlatform, normalizeTicketPlatforms } from "@/lib/ticket-platforms";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -495,11 +496,24 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
     const isDateOnlyPlaceholder =
       /T00:00:00(\.0+)?Z$/.test(startIso.trim()) &&
       (!endIso || new Date(endIso).getTime() === new Date(startIso).getTime());
+    // fullDay sections (exhibitions, fairs) are whole LOCAL days stored as local
+    // midnight in UTC (2027-03-23T16:00Z = Mar 24 00:00 HKT). Their clock time is
+    // meaningless — keep only the local calendar date, or the run starts a day
+    // early / at a bogus 00:00 and ends at 00:00 of its last day.
+    const isFullDay = s.fullDay === true;
     if (isDateOnlyPlaceholder) {
       concertEvents.push({ startDate: startIso.slice(0, 10), dateObj: new Date(startIso), raw: {} });
     } else {
       const start = utcToLocalStrings(new Date(startIso), tz, startIso);
       const end = endIso ? utcToLocalStrings(new Date(endIso), tz, endIso) : null;
+      // Last local day a non-repeating fullDay section covers (an end at local
+      // midnight is exclusive: that day isn't part of the run).
+      const fullDayLast = (() => {
+        if (!isFullDay || !endIso) return start.date;
+        const endMs = new Date(endIso).getTime();
+        if (Number.isNaN(endMs) || endMs <= new Date(startIso).getTime()) return start.date;
+        return utcToLocalStrings(new Date(endMs - 1), tz).date;
+      })();
       // Recurring section (repeat + toThisDay [+ recurrence.weekday]): Timable ships ONE
       // section for the whole run, so expand it to one entry per matching local day.
       const toThisDay = typeof s.toThisDay === "string" ? s.toThisDay : null;
@@ -533,6 +547,10 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
           if (day > untilDate) break;
           if (allowed && !allowed.has(WEEKDAYS[new Date(dayMs).getUTCDay()]!)) continue;
           pushed++;
+          if (isFullDay) {
+            concertEvents.push({ startDate: day, dateObj: new Date(new Date(startIso).getTime() + i * DAY_MS), raw: {} });
+            continue;
+          }
           concertEvents.push({
             startDate: `${day}T${start.time}`,
             dateObj: new Date(new Date(startIso).getTime() + i * DAY_MS),
@@ -543,12 +561,20 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
         }
         if (pushed === 0) {
           // Weekday filter matched nothing — keep the base section rather than lose the event.
-          concertEvents.push({
-            startDate: `${start.date}T${start.time}`,
-            dateObj: new Date(startIso),
-            raw: end ? { endDate: `${end.date}T${end.time}` } : {},
-          });
+          concertEvents.push(isFullDay
+            ? { startDate: start.date, dateObj: new Date(startIso), raw: {} }
+            : {
+                startDate: `${start.date}T${start.time}`,
+                dateObj: new Date(startIso),
+                raw: end ? { endDate: `${end.date}T${end.time}` } : {},
+              });
         }
+      } else if (isFullDay) {
+        concertEvents.push({
+          startDate: start.date,
+          dateObj: new Date(startIso),
+          raw: fullDayLast > start.date ? { endDate: fullDayLast } : {},
+        });
       } else {
         concertEvents.push({
           startDate: `${start.date}T${start.time}`,
@@ -583,7 +609,12 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
       if (!isRec(t)) continue;
       const loc = isRec(t.location) ? t.location : null;
       const name = loc && typeof loc.name === "string" ? loc.name.trim() : null;
-      if (name) names.add(name);
+      // The location name is the WINDOW label ("Trip.com 搶先訂票 Trip.com Presale",
+      // "滙豐Mastercard 優先訂票 HSBC Mastercard") — keep it for the sale window
+      // below, but list only the seller platform (name pattern, else the row's
+      // website host; bank-card / membership qualifiers alone name no platform).
+      const platform = normalizeTicketPlatform(name, typeof t.website === "string" ? t.website : null);
+      if (platform) names.add(platform);
       const startIso = typeof t.startDatetime === "string" ? t.startDatetime : null;
       if (!startIso || Number.isNaN(new Date(startIso).getTime())) continue;
       const start = utcToLocalStrings(new Date(startIso), tz, startIso);
@@ -615,7 +646,11 @@ function parseRemixEvent(html: string, sourceTz: string | null): RemixEvent | nu
   const first = concertEvents[0]!;
   const last = concertEvents[concertEvents.length - 1]!;
   const [d0, t0 = ""] = first.startDate.split("T");
-  const endRaw = typeof last.raw.endDate === "string" ? last.raw.endDate : null;
+  // A date-only run (fullDay / UTC-midnight placeholder days) carries no endDate
+  // per day — its last day IS the end date.
+  const endRaw = typeof last.raw.endDate === "string"
+    ? last.raw.endDate
+    : !last.startDate.includes("T") && last !== first ? last.startDate : null;
   const [ed, et = ""] = endRaw ? endRaw.split("T") : [null];
   return {
     title: typeof event.name === "string" ? event.name : null,
@@ -1181,15 +1216,22 @@ function extractMeta(html: string, pageUrl: string): MetaFallback {
 
   // Remix structured data is as trustworthy as a JSON-LD concert block, so it
   // ranks just behind JSON-LD/OG and ahead of the AI in every field below.
+  // Exception — dates: Timable's JSON-LD startDate/endDate are DATE-ONLY strings
+  // cut from the UTC instant, so a run starting at local midnight (Art Central:
+  // Mar 24 00:00 HKT = 2027-03-23T16:00Z) is published as "2027-03-23". The Remix
+  // section carries the real instant, so when JSON-LD has no time, Remix wins.
+  const remixDates = !!remix?.date && !!schemaDate && !schemaTime;
   return {
     title: ogTitle ?? remix?.title ?? htmlTitle,
     description: decodeHtml(ogDesc),
     imageUrl: ogImage,
-    date: schemaDate ?? remix?.date ?? (eventDate ? eventDate.split("T")[0] : null),
+    date: (remixDates ? remix?.date : null) ?? schemaDate ?? remix?.date ?? (eventDate ? eventDate.split("T")[0] : null),
     dateConfident: concertEvents.length > 0 || !!remix?.date,
-    time: schemaTime ?? remix?.time ?? (eventDate && eventDate.includes("T") ? eventDate.split("T")[1].slice(0, 5) : null),
-    endDate: schemaEndDate ?? remix?.endDate ?? null,
-    endTime: schemaEndTime ?? remix?.endTime ?? null,
+    time: remixDates
+      ? remix?.time ?? null
+      : schemaTime ?? remix?.time ?? (eventDate && eventDate.includes("T") ? eventDate.split("T")[1].slice(0, 5) : null),
+    endDate: remixDates ? remix?.endDate ?? null : schemaEndDate ?? remix?.endDate ?? null,
+    endTime: remixDates ? remix?.endTime ?? null : schemaEndTime ?? remix?.endTime ?? null,
     venue: schemaVenue || remix?.venue || null,
     location: schemaLocation || remix?.location || null,
     // Remix ticketing[] windows are complete + exactly labeled per vendor, so
@@ -1206,7 +1248,7 @@ function extractMeta(html: string, pageUrl: string): MetaFallback {
     ticketPlatforms: remix?.ticketPlatforms?.length ? remix.ticketPlatforms : metaPlatforms,
     sourceTimezone: sourceTz,
     // Prefer JSON-LD slots; fall back to the Remix sections when JSON-LD is absent.
-    slots: concertEvents.length > 0 ? groupIntoSlots(concertEvents) : groupIntoSlots(remix?.concertEvents ?? []),
+    slots: concertEvents.length > 0 && !remixDates ? groupIntoSlots(concertEvents) : groupIntoSlots(remix?.concertEvents ?? []),
   };
 }
 
@@ -1940,16 +1982,11 @@ export async function POST(req: NextRequest) {
       const mt = meta.ticketPlatforms;
       // Structured per-vendor data (Remix ticketing[]) lists every real seller —
       // AI "extras" at that point are misreads (e.g. the page's organizer channel).
-      if (meta.saleDatesComplete && mt?.length) return mt;
-      if (mt?.length && ai?.length) {
-        // Merge without exact duplicates (case-insensitive)
-        const merged = [...mt];
-        for (const p of ai) {
-          if (!merged.some(m => m.toLowerCase() === p.toLowerCase())) merged.push(p);
-        }
-        return merged;
-      }
-      return mt ?? ai ?? null;
+      if (meta.saleDatesComplete && mt?.length) return normalizeTicketPlatforms(mt);
+      // Merge, then normalise: window labels ("購票通 Cityline", "XX Presale") collapse
+      // to their platform name and duplicates (case-insensitive) drop out.
+      if (mt?.length && ai?.length) return normalizeTicketPlatforms([...mt, ...ai]);
+      return normalizeTicketPlatforms(mt ?? ai ?? null);
     })(),
     endDate: (aiResult as Partial<TicketData>).endDate ?? meta.endDate ?? textDate.endDate ?? null,
     endTime: (aiResult as Partial<TicketData>).endTime ?? meta.endTime ?? null,

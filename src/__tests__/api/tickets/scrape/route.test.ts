@@ -524,3 +524,113 @@ describe("POST /api/tickets/scrape — OpenCode first, Gemini fallback", () => {
     expect(geminiPool.cascade()).toContain(json.aiUsed);
   });
 });
+
+// Real Timable data (sections[] / ticketing[] / JSON-LD trimmed to the fields the
+// parser reads), captured 2026-12 from the live pages.
+describe("POST /api/tickets/scrape — real Timable pages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMockSession(mockSession);
+    // Cache hit with no date/time/platform fields: the structured page data must
+    // carry the result, and no AI provider is ever reached.
+    mockAiResult.mockReturnValue({ title: "From AI", category: "concert", description: "A show." });
+    // Hermetic: any outbound request (AI, classify) fails the test loudly.
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("unexpected network call in test"))));
+    prismaMock.calendar.findMany.mockResolvedValue([]);
+    prismaMock.calendarMember.findMany.mockResolvedValue([]);
+    prismaMock.event.findMany.mockResolvedValue([]);
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GITHUB_TOKEN", "");
+    vi.stubEnv("GROQ_API_KEY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  function remixPage(event: Record<string, unknown>, jsonLd?: Record<string, unknown>) {
+    const ctx = { state: { loaderData: { event: { __typename: "Event", ...event } } } };
+    return `<!DOCTYPE html><html><head><title>${String(event.name)}</title>
+<meta property="og:title" content="${String(event.name).replace(/"/g, "&quot;")}" />
+${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : ""}
+</head><body><script>window.__remixContext = ${JSON.stringify(ctx)};</script></body></html>`;
+  }
+
+  const ARENA = { location: { name: "亞洲國際博覽館 ARENA" }, address: "香港新界大嶼山航展道1號" };
+  const LN = "https://www.livenation.hk/en/event/2026-27-babymonster-world-tour-%ec%b6%a4-choom-in-hong-kong-hong-kong-tickets-edp1696758";
+  const CL = "https://www.cityline.com/Events.html";
+  const babymonster = {
+    name: 'BABYMONSTER "CHOOM" 世界巡迴演唱會 2027 香港站',
+    sections: [
+      { ...ARENA, startDatetime: "2027-01-08T12:00:00.000Z", endDatetime: "2027-01-08T15:00:00.000Z", repeat: false, toThisDay: null },
+      {
+        ...ARENA,
+        startDatetime: "2027-01-09T10:00:00.000Z",
+        endDatetime: "2027-01-09T13:00:00.000Z",
+        repeat: true,
+        toThisDay: "2027-01-10T15:59:59.999Z",
+        recurrence: { type: "daily", weekday: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] },
+      },
+    ],
+    ticketing: [
+      { startDatetime: "2026-09-22T03:00:00.000Z", endDatetime: "2026-09-22T15:59:00.000Z", ticketingType: "memberOrder", website: LN, location: { name: "MONSTIEZ MEMBERSHIP (GLOBAL) 優先訂票" } },
+      { startDatetime: "2026-09-23T03:00:00.000Z", endDatetime: "2026-09-23T15:59:00.000Z", ticketingType: "creditCard", website: LN, location: { name: "滙豐Mastercard 優先訂票 HSBC Mastercard" } },
+      { startDatetime: "2026-09-23T03:00:00.000Z", endDatetime: "2026-09-23T15:59:00.000Z", ticketingType: "preOrder", website: LN, location: { name: "Trip.com 搶先訂票 Trip.com Presale" } },
+      { startDatetime: "2026-09-24T03:00:00.000Z", endDatetime: "2026-09-24T15:59:00.000Z", ticketingType: "memberOrder", website: LN, location: { name: "Live Nation 會員優先訂票 Live Nation Members Presale" } },
+      { startDatetime: "2026-09-25T03:00:00.000Z", endDatetime: "2027-01-09T10:01:00.000Z", ticketingType: "public", website: CL, location: { name: "購票通 Cityline" } },
+      { startDatetime: "2026-09-24T03:00:00.000Z", endDatetime: "2027-01-09T10:01:00.000Z", ticketingType: "public", website: CL, location: { name: "購票通 Cityline" } },
+      { startDatetime: "2026-09-29T04:00:00.000Z", endDatetime: "2027-01-08T12:01:00.000Z", ticketingType: "public", website: CL, location: { name: "購票通 Cityline" } },
+    ],
+  };
+
+  it("BABYMONSTER: platforms are the sellers (Live Nation, Trip.com, Cityline), not presale window labels", async () => {
+    mockHtml.mockReturnValue(remixPage(babymonster));
+    const json = await (await POST(makeReq({ url: "https://timable.com/hk/zh/event/6a015d84b4b2e9056dd5dcc3/BABYMONSTER" }))).json();
+
+    expect(json.ticketPlatforms).toEqual(["Live Nation", "Trip.com", "Cityline"]);
+    // Window labels keep the page wording — the diff matches stored sale events by them.
+    expect(json.saleDates.map((w: { label: string }) => w.label)).toContain("Trip.com 搶先訂票 Trip.com Presale 預訂");
+    expect(json.slots).toEqual([
+      { date: "2027-01-08", endDate: null, time: "20:00", endTime: "23:00", label: expect.any(String) },
+      { date: "2027-01-09", endDate: "2027-01-10", time: "18:00", endTime: "21:00", label: expect.any(String) },
+    ]);
+  });
+
+  it("Art Central 2027: a fullDay run is Mar 24–28 with no time — not Mar 23 00:00 → Mar 28 00:00", async () => {
+    // JSON-LD dates are Timable's UTC calendar dates of the local-midnight instant
+    // (Mar 24 00:00 HKT = 2027-03-23T16:00Z → "2027-03-23"); the page says 3月24至28日 (5 天).
+    mockHtml.mockReturnValue(remixPage(
+      {
+        name: "Art Central 香港藝術展會 2027",
+        sections: [{
+          location: { name: "中環海濱" },
+          address: "香港中環龍和道9號",
+          startDatetime: "2027-03-23T16:00:00.000Z",
+          endDatetime: "2027-03-23T16:00:00.000Z",
+          fullDay: true,
+          repeat: true,
+          toThisDay: "2027-03-28T15:59:59.999Z",
+          recurrence: { type: "daily", weekday: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] },
+        }],
+        ticketing: [],
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Event",
+        name: "Art Central 香港藝術展會 2027",
+        startDate: "2027-03-23",
+        endDate: "2027-03-28",
+        location: { "@type": "Place", name: "中環海濱", address: { "@type": "PostalAddress", streetAddress: "香港中環龍和道9號", addressLocality: "中區", addressCountry: "HK" } },
+      },
+    ));
+    const json = await (await POST(makeReq({ url: "https://timable.com/hk/zh/event/69cdd817937c58d034e96a43/ArtCentral" }))).json();
+
+    expect(json.date).toBe("2027-03-24");
+    expect(json.endDate).toBe("2027-03-28");
+    // No clock time: add/route.ts stores a date-only multi-day range through 23:59 of the last day.
+    expect(json.time).toBeNull();
+    expect(json.endTime).toBeNull();
+    expect(json.slots).toEqual([]);
+  });
+});
